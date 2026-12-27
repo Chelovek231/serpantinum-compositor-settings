@@ -1,0 +1,2298 @@
+#!/usr/bin/env python3
+"""Reads and writes compositor settings. User configs get one include line; values live in our own file."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+NAME = "serpantinum-compositor"
+
+# key: (type, ...)
+#   (bool,)
+#   (int, min, max)
+#   (float, min, max)
+#   (str,)
+#   ("color",)
+#   ("enum", (allowed_values...))
+KEYS = {
+    # --- Windows & Appearance ---
+    "gaps_in": (int, 0, 80),
+    "gaps_out": (int, 0, 120),
+    "float_gaps": (int, -1, 100),
+    "gaps_workspaces": (int, 0, 100),
+    "smart_gaps": (bool,),
+    "sway_smart_gaps": ("enum", ("off", "on", "inverse_outer")),
+    "border": (int, 0, 20),
+    "border_part_of_window": (bool,),
+    "no_border_when_single": (bool,),
+    "sway_smart_borders": ("enum", ("off", "on", "no_gaps")),
+    "sway_hide_edge_borders": ("enum", ("none", "vertical", "horizontal", "both", "smart", "smart_no_gaps")),
+    "resize_on_border": (bool,),
+    "extend_border_grab_area": (int, 0, 100),
+    "hover_icon_on_border": (bool,),
+    "resize_corner": (int, 0, 4),
+    "radius": (int, 0, 40),
+    "rounding_power": (float, 1.0, 10.0),
+    "corner_shape": ("enum", ("smooth", "circular")),
+    "no_radius_when_single": (bool,),
+    "active_opacity": (float, 0.1, 1.0),
+    "inactive_opacity": (float, 0.1, 1.0),
+    "fullscreen_opacity": (float, 0.1, 1.0),
+    "dim_inactive": (bool,),
+    "dim_strength": (float, 0.0, 1.0),
+    "dim_modal": (bool,),
+    "dim_special": (float, 0.0, 1.0),
+    "dim_around": (float, 0.0, 1.0),
+    "snap_enabled": (bool,),
+    "snap_window_gap": (int, 0, 100),
+    "snap_monitor_gap": (int, 0, 100),
+    "snap_border_overlap": (bool,),
+    "snap_respect_gaps": (bool,),
+    "focus_ring": (bool,),
+    "focus_ring_width": (int, 1, 20),
+    "focus_ring_active_color": ("color",),
+    "focus_ring_inactive_color": ("color",),
+    "col_active_border": ("color",),
+    "col_inactive_border": ("color",),
+    "col_urgent_border": ("color",),
+    "background_color": ("color",),
+    "title_bar_mode": ("enum", ("off", "on", "negotiated", "forced")),
+    "title_bar_height": (int, 16, 64),
+    "title_align": ("enum", ("left", "center", "right")),
+    "title_bar_button_position": ("enum", ("right", "left")),
+    "title_bar_button_glyph": ("enum", ("hover", "always", "never")),
+    "title_bar_button_background": (bool,),
+    "sway_titlebar_border": (int, 0, 10),
+
+    # --- Layout ---
+    "hypr_layout": ("enum", ("dwindle", "master", "scrolling", "monocle")),
+    "umbriel_layout": ("enum", ("scrolling", "dwindle", "master", "stacking")),
+    "umbriel_client_maximize": ("enum", ("column", "edges")),
+    "umbriel_stacking_drop_zones": (bool,),
+    "sway_default_orientation": ("enum", ("auto", "horizontal", "vertical")),
+    "sway_workspace_layout": ("enum", ("default", "stacking", "tabbed")),
+    "sway_tiling_drag": ("enum", ("enable", "disable", "titlebar", "modifier")),
+    "single_window_aspect_tolerance": (float, 0.0, 1.0),
+    # Dwindle
+    "dwindle_force_split": (int, 0, 2),
+    "dwindle_preserve_split": (bool,),
+    "dwindle_smart_split": (bool,),
+    "dwindle_smart_resizing": (bool,),
+    "dwindle_permanent_direction_override": (bool,),
+    "dwindle_special_scale_factor": (float, 0.1, 1.0),
+    "dwindle_split_width_multiplier": (float, 0.1, 3.0),
+    "dwindle_use_active_for_splits": (bool,),
+    "dwindle_default_split_ratio": (float, 0.1, 1.9),
+    "dwindle_split_bias": (int, 0, 1),
+    "dwindle_precise_mouse_move": (bool,),
+    "mango_dwindle_drop_simple_split": (bool,),
+    "mango_dwindle_manual_split": (bool,),
+    # Master
+    "master_mfact": (float, 0.1, 0.9),
+    "master_new_status": ("enum", ("slave", "master", "inherit")),
+    "master_new_on_top": (bool,),
+    "master_new_on_active": ("enum", ("none", "before", "after")),
+    "master_orientation": ("enum", ("left", "right", "top", "bottom", "center")),
+    "master_allow_small_split": (bool,),
+    "master_special_scale_factor": (float, 0.1, 1.0),
+    "master_slave_count_center": (int, 0, 10),
+    "master_center_fallback": ("enum", ("left", "right", "top", "bottom")),
+    "master_center_ignores_reserved": (bool,),
+    "master_smart_resizing": (bool,),
+    "master_drop_at_cursor": (bool,),
+    "master_always_keep_position": (bool,),
+    "master_focus_master_on_close": (bool,),
+    "mango_default_master_count": (int, 1, 5),
+    "mango_tag_num": (int, 1, 20),
+    # Scrolling
+    "scrolling_column_width": (float, 0.1, 1.0),
+    "scrolling_fullscreen_on_one": (bool,),
+    "scrolling_focus_fit_method": (int, 0, 1),
+    "scrolling_follow_focus": (int, 0, 2),
+    "scrolling_follow_min_visible": (float, 0.0, 1.0),
+    "scrolling_explicit_widths": (str,),
+    "scrolling_direction": ("enum", ("right", "left", "down", "up")),
+    "scrolling_wrap_focus": (bool,),
+    "scrolling_wrap_swapcol": (bool,),
+    "niri_center_focused_column": ("enum", ("never", "always", "on-overflow")),
+    "niri_always_center_single": (bool,),
+    "niri_empty_ws_above_first": (bool,),
+    "niri_default_column_display": ("enum", ("normal", "tabbed")),
+    "niri_strut_top": (int, 0, 200),
+    "niri_strut_bottom": (int, 0, 200),
+    "niri_strut_left": (int, 0, 200),
+    "niri_strut_right": (int, 0, 200),
+    "mango_scroller_structs": (int, 0, 200),
+    "mango_scroller_focus_center": (bool,),
+    "mango_scroller_prefer_center": (bool,),
+    "mango_edge_scroller_pointer_focus": (bool,),
+    "mango_scroller_single_prop": (float, 0.1, 1.0),
+    # Monocle / Deck / Scratchpad
+    "mango_monocle_tab_mode": (bool,),
+    "mango_monocle_no_border": (bool,),
+    "mango_monocle_no_gap": (bool,),
+    "mango_monocle_no_radius": (bool,),
+    "mango_deck_tab_mode": (bool,),
+    "mango_scratchpad_width": (float, 0.2, 1.0),
+    "mango_scratchpad_height": (float, 0.2, 1.0),
+
+    # --- Blur & Glass ---
+    "blur": (bool,),
+    "blur_size": (int, 1, 40),
+    "blur_passes": (int, 1, 10),
+    "blur_variant": (int, 0, 10),
+    "blur_new_optimizations": (bool,),
+    "blur_ignore_opacity": (bool,),
+    "blur_xray": (bool,),
+    "blur_proportional": (bool,),
+    "blur_layer": (bool,),
+    "blur_special": (bool,),
+    "blur_popups": (bool,),
+    "blur_popups_ignorealpha": (float, 0.0, 1.0),
+    "blur_input_methods": (bool,),
+    "blur_input_methods_ignorealpha": (float, 0.0, 1.0),
+    "blur_include_title_bar": (bool,),
+    "blur_client_requests": (bool,),
+    "blur_noise": (float, 0.0, 1.0),
+    "blur_contrast": (float, 0.0, 2.0),
+    "blur_brightness": (float, 0.0, 2.0),
+    "blur_vibrancy": (float, 0.0, 1.0),
+    "blur_vibrancy_darkness": (float, 0.0, 1.0),
+    "blur_saturation": (float, 0.0, 2.0),
+    "blur_glass_refraction": (int, 0, 20),
+    "blur_glass_size": (int, 4, 256),
+    "blur_glass_roughness": (float, 0.0, 1.0),
+    "blur_acrylic_refraction": (int, 0, 48),
+    "blur_acrylic_bulb": (int, 4, 256),
+    "blur_acrylic_clarity": (float, 0.0, 1.0),
+    "blur_acrylic_aberration": (float, 0.0, 0.25),
+    "blur_acrylic_tint": ("color",),
+    "blur_aurora_speed": (float, 0.0, 10.0),
+    "blur_aurora_intensity": (float, 0.0, 1.0),
+    "blur_haze_intensity": (float, 0.0, 1.0),
+    "blur_haze_iridescence": (float, 0.0, 1.0),
+    "blur_ripple_strength": (int, 0, 32),
+    "blur_ripple_radius": (int, 1, 1000),
+    "blur_ripple_duration": (float, 0.05, 5.0),
+    "blur_water_strength": (int, 0, 32),
+    "blur_water_speed": (float, 0.0, 10.0),
+
+    # --- Effects & Shadows ---
+    "shadows": (bool,),
+    "shadow_range": (int, 0, 100),
+    "shadow_spread": (int, 0, 60),
+    "shadow_render_power": (int, 1, 4),
+    "shadow_sharp": (bool,),
+    "shadow_scale": (float, 0.1, 2.0),
+    "shadow_color": ("color",),
+    "shadow_color_inactive": ("color",),
+    "shadow_offset_x": (int, -50, 50),
+    "shadow_offset_y": (int, -50, 50),
+    "shadow_only_floating": (bool,),
+    "layer_shadows": (bool,),
+    "shadow_draw_behind": (bool,),
+    "glow": (bool,),
+    "glow_range": (int, 0, 100),
+    "glow_render_power": (int, 1, 4),
+    "glow_color": ("color",),
+    "glow_color_inactive": ("color",),
+    "motion_blur": (bool,),
+    "motion_blur_samples": (int, 1, 64),
+    "wobble": (bool,),
+    "wobble_mesh": (int, 2, 32),
+    "wobble_stiffness": (float, 10.0, 1000.0),
+    "wobble_damping": (float, 1.0, 100.0),
+    "wobble_mass": (float, 0.1, 10.0),
+    "wobble_intensity": (float, 0.0, 2.0),
+    "screen_shader": (str,),
+
+    # --- Animations ---
+    "animations": (bool,),
+    "workspace_wraparound": (bool,),
+    "animate_manual_resizes": (bool,),
+    "animate_mouse_windowdragging": (bool,),
+    "niri_anim_slowdown": (float, 0.1, 5.0),
+    "umbriel_anim_duration": (int, 50, 1500),
+    "umbriel_anim_curve": (str,),
+    "umbriel_anim_overview_duration": (int, 50, 1500),
+    "umbriel_anim_win_in_scale": (float, 0.1, 1.0),
+    "umbriel_anim_win_out_scale": (float, 0.1, 1.0),
+    "mango_layer_animations": (bool,),
+    "mango_anim_type_open": ("enum", ("slide", "zoom")),
+    "mango_anim_type_close": ("enum", ("slide", "zoom")),
+    "mango_anim_fade_in": (bool,),
+    "mango_anim_fade_out": (bool,),
+    "mango_tag_anim_dir": (int, 0, 1),
+    "mango_zoom_initial_ratio": (float, 0.1, 1.0),
+    "mango_zoom_end_ratio": (float, 0.1, 1.0),
+    "mango_anim_dur_open": (int, 0, 2000),
+    "mango_anim_dur_close": (int, 0, 2000),
+    "mango_anim_dur_move": (int, 0, 2000),
+    "mango_anim_dur_tag": (int, 0, 2000),
+    "mango_anim_dur_overview": (int, 0, 2000),
+    "mango_anim_dur_focus": (int, 0, 2000),
+
+    # --- Groups & Tabs ---
+    "group_auto_group": (bool,),
+    "group_insert_after_current": (bool,),
+    "group_focus_removed_window": (bool,),
+    "group_merge_on_drag": (bool,),
+    "group_merge_on_groupbar": (bool,),
+    "group_drag_into_group": (int, 0, 2),
+    "group_on_movetoworkspace": (bool,),
+    "groupbar_enabled": (bool,),
+    "groupbar_disable_when_only": (bool,),
+    "groupbar_height": (int, 1, 64),
+    "groupbar_font_size": (int, 4, 40),
+    "groupbar_font_family": (str,),
+    "groupbar_gradients": (bool,),
+    "groupbar_stacked": (bool,),
+    "groupbar_render_titles": (bool,),
+    "groupbar_scrolling": (bool,),
+    "groupbar_middle_click_close": (bool,),
+    "groupbar_rounding": (int, 0, 40),
+    "groupbar_indicator_height": (int, 0, 32),
+    "groupbar_indicator_gap": (int, 0, 32),
+    "groupbar_gaps_in": (int, 0, 20),
+    "groupbar_gaps_out": (int, 0, 20),
+    "groupbar_keep_upper_gap": (bool,),
+    "groupbar_blur": (bool,),
+    "groupbar_col_active": ("color",),
+    "groupbar_col_inactive": ("color",),
+    "niri_tab_indicator": (bool,),
+    "niri_tab_hide_single": (bool,),
+    "niri_tab_place_within": (bool,),
+    "niri_tab_position": ("enum", ("left", "right", "top", "bottom")),
+    "niri_tab_width": (int, 1, 30),
+    "niri_tab_gap": (int, 0, 30),
+    "niri_tab_gaps_between": (int, 0, 20),
+    "niri_tab_corner_radius": (int, 0, 20),
+
+    # --- Overview & Workspaces ---
+    "niri_overview_zoom": (float, 0.1, 1.0),
+    "niri_overview_backdrop": ("color",),
+    "niri_hotkey_overlay_skip": (bool,),
+    "mango_enable_hotarea": (bool,),
+    "mango_hotarea_size": (int, 1, 50),
+    "mango_hotarea_disable_fs": (bool,),
+    "mango_overview_gap_inner": (int, 0, 60),
+    "mango_overview_gap_outer": (int, 0, 100),
+    "mango_ws_overview_border": (int, 0, 20),
+    "mango_ws_overview_gap": (int, 0, 40),
+    "mango_ws_overview_scroll_dir": ("enum", ("vertical", "horizontal")),
+    "mango_ws_overview_unfocused_dim": (float, 0.0, 1.0),
+    "workspace_back_and_forth": (int, 0, 2),
+    "sway_ws_back_and_forth": (bool,),
+    "hide_special_on_ws_change": (bool,),
+    "allow_workspace_cycles": (bool,),
+    "workspace_center_on": (int, 0, 1),
+    "focus_preferred_method": (int, 0, 1),
+    "movefocus_cycles_fullscreen": (bool,),
+    "movefocus_cycles_groupfirst": (bool,),
+    "window_dir_monitor_fallback": (bool,),
+    "allow_pin_fullscreen": (bool,),
+    "drag_threshold": (int, 0, 100),
+    "drag_center_window": (bool,),
+    "pass_mouse_when_bound": (bool,),
+    "scroll_event_delay": (int, 0, 2000),
+    "disable_keybind_grabbing": (bool,),
+    "sway_focus_wrapping": ("enum", ("yes", "no", "force", "workspace")),
+    "sway_focus_on_activation": ("enum", ("smart", "urgent", "focus", "none")),
+    "sway_popup_during_fs": ("enum", ("smart", "ignore", "leave_fullscreen")),
+    "sway_show_marks": (bool,),
+
+    # --- Keyboard ---
+    "kb_layout": (str,),
+    "kb_variant": (str,),
+    "kb_model": (str,),
+    "kb_options": (str,),
+    "kb_rules": (str,),
+    "repeat_rate": (int, 1, 120),
+    "repeat_delay": (int, 100, 2000),
+    "numlock_by_default": (bool,),
+    "sway_capslock": (bool,),
+    "resolve_binds_by_sym": (bool,),
+    "niri_track_layout": ("enum", ("global", "window")),
+
+    # --- Mouse & Focus ---
+    "mouse_speed": (float, -1.0, 1.0),
+    "mouse_flat": (bool,),
+    "force_no_accel": (bool,),
+    "mouse_natural": (bool,),
+    "mouse_left_handed": (bool,),
+    "mouse_middle_emulation": (bool,),
+    "scroll_factor": (float, 0.1, 10.0),
+    "scroll_method": ("enum", ("", "2fg", "edge", "on_button_down", "no_scroll")),
+    "scroll_button": (int, 0, 300),
+    "scroll_button_lock": (bool,),
+    "input_rotation": (int, 0, 359),
+    "emulate_discrete_scroll": (int, 0, 2),
+    "off_window_axis_events": (int, 0, 3),
+    "follow_mouse": (bool,),
+    "follow_mouse_threshold": (int, 0, 500),
+    "follow_mouse_shrink": (int, 0, 100),
+    "mouse_refocus": (bool,),
+    "focus_on_close": (int, 0, 2),
+    "float_switch_override_focus": (int, 0, 2),
+    "swallow_focus_click": (bool,),
+    "no_focus_fallback": (bool,),
+    "special_fallthrough": (bool,),
+    "focus_on_activate": (bool,),
+    "mouse_move_focuses_monitor": (bool,),
+    "always_follow_on_dnd": (bool,),
+    "umbriel_hover_raises": (bool,),
+    "umbriel_hover_raise_delay": (int, 0, 3000),
+    "umbriel_refocus_raises": (bool,),
+    "mango_focus_cross_monitor": (bool,),
+    "mango_focus_cross_tag": (bool,),
+    "mango_drag_tile_to_tile": (bool,),
+
+    # --- Touchpad & Gestures ---
+    "tp_disable": (bool,),
+    "tp_tap": (bool,),
+    "tp_tap_and_drag": (bool,),
+    "tp_drag_lock": (bool,),
+    "tp_natural": (bool,),
+    "tp_dwt": (bool,),
+    "tp_dwtp": (bool,),
+    "tp_scroll_factor": (float, 0.1, 10.0),
+    "tp_clickfinger": (bool,),
+    "tp_middle_emulation": (bool,),
+    "tp_tap_button_map": ("enum", ("lrm", "lmr")),
+    "tp_left_handed": (bool,),
+    "tp_flip_x": (bool,),
+    "tp_flip_y": (bool,),
+    "tp_drag_3fg": (int, 0, 2),
+    "tp_disabled_on_ext_mouse": (bool,),
+    "tp_accel_speed": (float, -1.0, 1.0),
+    "tp_flat": (bool,),
+    "gesture_swipe_distance": (int, 50, 1500),
+    "gesture_swipe_invert": (bool,),
+    "gesture_swipe_touch": (bool,),
+    "gesture_swipe_touch_invert": (bool,),
+    "gesture_swipe_min_speed": (int, 0, 200),
+    "gesture_swipe_cancel_ratio": (float, 0.0, 1.0),
+    "gesture_swipe_create_new": (bool,),
+    "gesture_swipe_dir_lock": (bool,),
+    "gesture_swipe_dir_lock_thresh": (int, 0, 200),
+    "gesture_swipe_forever": (bool,),
+    "gesture_swipe_use_r": (bool,),
+    "gesture_close_timeout": (int, 100, 2000),
+    "gesture_scroll_snap_grid": (bool,),
+    "gesture_scroll_snap_cursor": (bool,),
+    "mango_swipe_min_threshold": (int, 1, 100),
+
+    # --- Cursor ---
+    "cursor_theme": (str,),
+    "cursor_size": (int, 8, 96),
+    "cursor_invisible": (bool,),
+    "cursor_inactive_timeout": (int, 0, 120),
+    "cursor_hide_on_key_press": (bool,),
+    "cursor_hide_on_touch": (bool,),
+    "cursor_hide_on_tablet": (bool,),
+    "cursor_no_warps": (bool,),
+    "warp_mouse_to_focus": (bool,),
+    "mango_cursor_open_warp": (bool,),
+    "sway_mouse_warping": ("enum", ("output", "container", "none")),
+    "cursor_persistent_warps": (bool,),
+    "cursor_warp_on_ws": (int, 0, 2),
+    "cursor_warp_on_mon": (int, -1, 2),
+    "cursor_warp_on_special": (int, 0, 2),
+    "cursor_no_hw": (int, 0, 2),
+    "cursor_no_break_fs_vrr": (int, 0, 2),
+    "cursor_min_refresh_rate": (int, 10, 360),
+    "cursor_hotspot_padding": (int, 0, 20),
+    "cursor_zoom_factor": (float, 1.0, 10.0),
+    "cursor_zoom_rigid": (bool,),
+    "cursor_zoom_disable_aa": (bool,),
+    "cursor_zoom_detached": (bool,),
+    "cursor_enable_hyprcursor": (bool,),
+    "cursor_sync_gsettings": (bool,),
+    "cursor_default_monitor": (str,),
+
+    # --- Render, XWayland & System ---
+    "vrr": (int, 0, 3),
+    "allow_tearing": (bool,),
+    "direct_scanout": (int, 0, 2),
+    "cm_enabled": (bool,),
+    "cm_auto_hdr": (int, 0, 2),
+    "cm_sdr_eotf": ("enum", ("default", "srgb", "gamma22")),
+    "send_content_type": (bool,),
+    "new_render_scheduling": (bool,),
+    "async_commit": (bool,),
+    "non_shader_cm": (int, 0, 3),
+    "use_fp16": (int, 0, 2),
+    "expand_undersized": (bool,),
+    "xp_mode": (bool,),
+    "ctm_animation": (int, 0, 2),
+    "nvidia_anti_flicker": (bool,),
+    "vfr": (bool,),
+    "damage_tracking": (int, 0, 2),
+    "render_unfocused_fps": (int, 1, 120),
+    "prefer_hdr": (int, 0, 2),
+    "xwayland_enabled": (bool,),
+    "xwayland_nearest": (bool,),
+    "xwayland_zero_scaling": (bool,),
+    "xwayland_native_res": (bool,),
+    "xwayland_xsettings": (bool,),
+    "font_family": (str,),
+    "disable_hyprland_logo": (bool,),
+    "disable_splash_rendering": (bool,),
+    "force_default_wallpaper": (int, -1, 2),
+    "mouse_move_dpms": (bool,),
+    "key_press_dpms": (bool,),
+    "layers_hog_kb_focus": (bool,),
+    "disable_autoreload": (bool,),
+    "enable_swallow": (bool,),
+    "swallow_regex": (str,),
+    "allow_lock_restore": (bool,),
+    "session_lock_xray": (bool,),
+    "session_lock_blur": (bool,),
+    "close_special_on_empty": (bool,),
+    "on_focus_under_fs": (int, 0, 2),
+    "exit_win_retains_fs": (int, 0, 3),
+    "initial_ws_tracking": (int, 0, 2),
+    "middle_click_paste": (bool,),
+    "enable_anr_dialog": (bool,),
+    "anr_missed_pings": (int, 1, 20),
+    "screencopy_force_8b": (bool,),
+    "size_limits_tiled": (bool,),
+    "disable_scale_notif": (bool,),
+    "modal_parent_blocking": (bool,),
+    "no_update_news": (bool,),
+    "no_donation_nag": (bool,),
+    "niri_prefer_no_csd": (bool,),
+    "niri_disable_power_key": (bool,),
+    "mango_idle_ignore_visible": (bool,),
+    "mango_idle_when_fs": (bool,),
+    "mango_float_full_to_top": (bool,),
+    "debug_overlay": (bool,),
+    "debug_damage_blink": (bool,),
+    "debug_disable_logs": (bool,),
+    "debug_suppress_errors": (bool,),
+    "debug_error_limit": (int, 1, 20),
+}
+
+HYPR = {
+    # Windows & Appearance
+    "gaps_in": "general:gaps_in",
+    "gaps_out": "general:gaps_out",
+    "float_gaps": "general:float_gaps",
+    "gaps_workspaces": "general:gaps_workspaces",
+    "border": "general:border_size",
+    "border_part_of_window": "decoration:border_part_of_window",
+    "resize_on_border": "general:resize_on_border",
+    "extend_border_grab_area": "general:extend_border_grab_area",
+    "hover_icon_on_border": "general:hover_icon_on_border",
+    "resize_corner": "general:resize_corner",
+    "radius": "decoration:rounding",
+    "rounding_power": "decoration:rounding_power",
+    "active_opacity": "decoration:active_opacity",
+    "inactive_opacity": "decoration:inactive_opacity",
+    "fullscreen_opacity": "decoration:fullscreen_opacity",
+    "dim_inactive": "decoration:dim_inactive",
+    "dim_strength": "decoration:dim_strength",
+    "dim_modal": "decoration:dim_modal",
+    "dim_special": "decoration:dim_special",
+    "dim_around": "decoration:dim_around",
+    "snap_enabled": "general:snap:enabled",
+    "snap_window_gap": "general:snap:window_gap",
+    "snap_monitor_gap": "general:snap:monitor_gap",
+    "snap_border_overlap": "general:snap:border_overlap",
+    "snap_respect_gaps": "general:snap:respect_gaps",
+    "col_active_border": "general:col.active_border",
+    "col_inactive_border": "general:col.inactive_border",
+    "background_color": "misc:background_color",
+    # Layout
+    "hypr_layout": "general:layout",
+    "single_window_aspect_tolerance": "layout:single_window_aspect_ratio_tolerance",
+    "dwindle_force_split": "dwindle:force_split",
+    "dwindle_preserve_split": "dwindle:preserve_split",
+    "dwindle_smart_split": "dwindle:smart_split",
+    "dwindle_smart_resizing": "dwindle:smart_resizing",
+    "dwindle_permanent_direction_override": "dwindle:permanent_direction_override",
+    "dwindle_special_scale_factor": "dwindle:special_scale_factor",
+    "dwindle_split_width_multiplier": "dwindle:split_width_multiplier",
+    "dwindle_use_active_for_splits": "dwindle:use_active_for_splits",
+    "dwindle_default_split_ratio": "dwindle:default_split_ratio",
+    "dwindle_split_bias": "dwindle:split_bias",
+    "dwindle_precise_mouse_move": "dwindle:precise_mouse_move",
+    "master_mfact": "master:mfact",
+    "master_new_status": "master:new_status",
+    "master_new_on_top": "master:new_on_top",
+    "master_new_on_active": "master:new_on_active",
+    "master_orientation": "master:orientation",
+    "master_allow_small_split": "master:allow_small_split",
+    "master_special_scale_factor": "master:special_scale_factor",
+    "master_slave_count_center": "master:slave_count_for_center_master",
+    "master_center_fallback": "master:center_master_fallback",
+    "master_center_ignores_reserved": "master:center_ignores_reserved",
+    "master_smart_resizing": "master:smart_resizing",
+    "master_drop_at_cursor": "master:drop_at_cursor",
+    "master_always_keep_position": "master:always_keep_position",
+    "master_focus_master_on_close": "master:focus_master_on_close",
+    "scrolling_column_width": "scrolling:column_width",
+    "scrolling_fullscreen_on_one": "scrolling:fullscreen_on_one_column",
+    "scrolling_focus_fit_method": "scrolling:focus_fit_method",
+    "scrolling_follow_focus": "scrolling:follow_focus",
+    "scrolling_follow_min_visible": "scrolling:follow_min_visible",
+    "scrolling_explicit_widths": "scrolling:explicit_column_widths",
+    "scrolling_direction": "scrolling:direction",
+    "scrolling_wrap_focus": "scrolling:wrap_focus",
+    "scrolling_wrap_swapcol": "scrolling:wrap_swapcol",
+    # Blur
+    "blur": "decoration:blur:enabled",
+    "blur_size": "decoration:blur:size",
+    "blur_passes": "decoration:blur:passes",
+    "blur_variant": "decoration:blur:variant",
+    "blur_new_optimizations": "decoration:blur:new_optimizations",
+    "blur_ignore_opacity": "decoration:blur:ignore_opacity",
+    "blur_xray": "decoration:blur:xray",
+    "blur_proportional": "decoration:blur:proportional",
+    "blur_special": "decoration:blur:special",
+    "blur_popups": "decoration:blur:popups",
+    "blur_popups_ignorealpha": "decoration:blur:popups_ignorealpha",
+    "blur_input_methods": "decoration:blur:input_methods",
+    "blur_input_methods_ignorealpha": "decoration:blur:input_methods_ignorealpha",
+    "blur_noise": "decoration:blur:noise",
+    "blur_contrast": "decoration:blur:contrast",
+    "blur_brightness": "decoration:blur:brightness",
+    "blur_vibrancy": "decoration:blur:vibrancy",
+    "blur_vibrancy_darkness": "decoration:blur:vibrancy_darkness",
+    "blur_glass_refraction": "decoration:blur:glass:refraction",
+    "blur_glass_size": "decoration:blur:glass:size",
+    "blur_glass_roughness": "decoration:blur:glass:roughness",
+    "blur_acrylic_refraction": "decoration:blur:acrylic:refraction",
+    "blur_acrylic_bulb": "decoration:blur:acrylic:bulb",
+    "blur_acrylic_clarity": "decoration:blur:acrylic:clarity",
+    "blur_acrylic_aberration": "decoration:blur:acrylic:aberration",
+    "blur_acrylic_tint": "decoration:blur:acrylic:tint",
+    "blur_aurora_speed": "decoration:blur:aurora:speed",
+    "blur_aurora_intensity": "decoration:blur:aurora:intensity",
+    "blur_haze_intensity": "decoration:blur:haze:intensity",
+    "blur_haze_iridescence": "decoration:blur:haze:iridescence",
+    "blur_ripple_strength": "decoration:blur:ripple:strength",
+    "blur_ripple_radius": "decoration:blur:ripple:radius",
+    "blur_ripple_duration": "decoration:blur:ripple:duration",
+    "blur_water_strength": "decoration:blur:water:strength",
+    "blur_water_speed": "decoration:blur:water:speed",
+    # Effects & Shadows
+    "shadows": "decoration:shadow:enabled",
+    "shadow_range": "decoration:shadow:range",
+    "shadow_render_power": "decoration:shadow:render_power",
+    "shadow_sharp": "decoration:shadow:sharp",
+    "shadow_scale": "decoration:shadow:scale",
+    "shadow_color": "decoration:shadow:color",
+    "shadow_color_inactive": "decoration:shadow:color_inactive",
+    "glow": "decoration:glow:enabled",
+    "glow_range": "decoration:glow:range",
+    "glow_render_power": "decoration:glow:render_power",
+    "glow_color": "decoration:glow:color",
+    "glow_color_inactive": "decoration:glow:color_inactive",
+    "motion_blur": "decoration:motion_blur:enabled",
+    "motion_blur_samples": "decoration:motion_blur:samples",
+    "wobble": "decoration:wobble:enabled",
+    "wobble_mesh": "decoration:wobble:mesh",
+    "wobble_stiffness": "decoration:wobble:stiffness",
+    "wobble_damping": "decoration:wobble:damping",
+    "wobble_mass": "decoration:wobble:mass",
+    "wobble_intensity": "decoration:wobble:intensity",
+    "screen_shader": "decoration:screen_shader",
+    # Animations
+    "animations": "animations:enabled",
+    "workspace_wraparound": "animations:workspace_wraparound",
+    "animate_manual_resizes": "misc:animate_manual_resizes",
+    "animate_mouse_windowdragging": "misc:animate_mouse_windowdragging",
+    # Groups
+    "group_auto_group": "group:auto_group",
+    "group_insert_after_current": "group:insert_after_current",
+    "group_focus_removed_window": "group:focus_removed_window",
+    "group_merge_on_drag": "group:merge_groups_on_drag",
+    "group_merge_on_groupbar": "group:merge_groups_on_groupbar",
+    "group_drag_into_group": "group:drag_into_group",
+    "group_on_movetoworkspace": "group:group_on_movetoworkspace",
+    "groupbar_enabled": "group:groupbar:enabled",
+    "groupbar_disable_when_only": "group:groupbar:disable_when_only",
+    "groupbar_height": "group:groupbar:height",
+    "groupbar_font_size": "group:groupbar:font_size",
+    "groupbar_font_family": "group:groupbar:font_family",
+    "groupbar_gradients": "group:groupbar:gradients",
+    "groupbar_stacked": "group:groupbar:stacked",
+    "groupbar_render_titles": "group:groupbar:render_titles",
+    "groupbar_scrolling": "group:groupbar:scrolling",
+    "groupbar_middle_click_close": "group:groupbar:middle_click_close",
+    "groupbar_rounding": "group:groupbar:rounding",
+    "groupbar_indicator_height": "group:groupbar:indicator_height",
+    "groupbar_indicator_gap": "group:groupbar:indicator_gap",
+    "groupbar_gaps_in": "group:groupbar:gaps_in",
+    "groupbar_gaps_out": "group:groupbar:gaps_out",
+    "groupbar_keep_upper_gap": "group:groupbar:keep_upper_gap",
+    "groupbar_blur": "group:groupbar:blur",
+    "groupbar_col_active": "group:groupbar:col.active",
+    "groupbar_col_inactive": "group:groupbar:col.inactive",
+    # Overview / Binds / Workspaces
+    "workspace_back_and_forth": "binds:workspace_back_and_forth",
+    "hide_special_on_ws_change": "binds:hide_special_on_workspace_change",
+    "allow_workspace_cycles": "binds:allow_workspace_cycles",
+    "workspace_center_on": "binds:workspace_center_on",
+    "focus_preferred_method": "binds:focus_preferred_method",
+    "movefocus_cycles_fullscreen": "binds:movefocus_cycles_fullscreen",
+    "movefocus_cycles_groupfirst": "binds:movefocus_cycles_groupfirst",
+    "window_dir_monitor_fallback": "binds:window_direction_monitor_fallback",
+    "allow_pin_fullscreen": "binds:allow_pin_fullscreen",
+    "drag_threshold": "binds:drag_threshold",
+    "drag_center_window": "binds:drag_center_window",
+    "pass_mouse_when_bound": "binds:pass_mouse_when_bound",
+    "scroll_event_delay": "binds:scroll_event_delay",
+    "disable_keybind_grabbing": "binds:disable_keybind_grabbing",
+    # Keyboard
+    "kb_layout": "input:kb_layout",
+    "kb_variant": "input:kb_variant",
+    "kb_model": "input:kb_model",
+    "kb_options": "input:kb_options",
+    "kb_rules": "input:kb_rules",
+    "repeat_rate": "input:repeat_rate",
+    "repeat_delay": "input:repeat_delay",
+    "numlock_by_default": "input:numlock_by_default",
+    "resolve_binds_by_sym": "input:resolve_binds_by_sym",
+    # Mouse & Focus
+    "mouse_speed": "input:sensitivity",
+    "mouse_flat": "input:accel_profile",
+    "force_no_accel": "input:force_no_accel",
+    "mouse_natural": "input:natural_scroll",
+    "mouse_left_handed": "input:left_handed",
+    "scroll_factor": "input:scroll_factor",
+    "scroll_method": "input:scroll_method",
+    "scroll_button": "input:scroll_button",
+    "scroll_button_lock": "input:scroll_button_lock",
+    "input_rotation": "input:rotation",
+    "emulate_discrete_scroll": "input:emulate_discrete_scroll",
+    "off_window_axis_events": "input:off_window_axis_events",
+    "follow_mouse": "input:follow_mouse",
+    "follow_mouse_threshold": "input:follow_mouse_threshold",
+    "follow_mouse_shrink": "input:follow_mouse_shrink",
+    "mouse_refocus": "input:mouse_refocus",
+    "focus_on_close": "input:focus_on_close",
+    "float_switch_override_focus": "input:float_switch_override_focus",
+    "swallow_focus_click": "input:swallow_focus_click",
+    "no_focus_fallback": "general:no_focus_fallback",
+    "special_fallthrough": "input:special_fallthrough",
+    "focus_on_activate": "misc:focus_on_activate",
+    "mouse_move_focuses_monitor": "misc:mouse_move_focuses_monitor",
+    "always_follow_on_dnd": "misc:always_follow_on_dnd",
+    # Touchpad & Gestures
+    "tp_tap": "input:touchpad:tap-to-click",
+    "tp_tap_and_drag": "input:touchpad:tap-and-drag",
+    "tp_drag_lock": "input:touchpad:drag_lock",
+    "tp_natural": "input:touchpad:natural_scroll",
+    "tp_dwt": "input:touchpad:disable_while_typing",
+    "tp_scroll_factor": "input:touchpad:scroll_factor",
+    "tp_clickfinger": "input:touchpad:clickfinger_behavior",
+    "tp_middle_emulation": "input:touchpad:middle_button_emulation",
+    "tp_tap_button_map": "input:touchpad:tap_button_map",
+    "tp_flip_x": "input:touchpad:flip_x",
+    "tp_flip_y": "input:touchpad:flip_y",
+    "tp_drag_3fg": "input:touchpad:drag_3fg",
+    "gesture_swipe_distance": "gestures:workspace_swipe_distance",
+    "gesture_swipe_invert": "gestures:workspace_swipe_invert",
+    "gesture_swipe_touch": "gestures:workspace_swipe_touch",
+    "gesture_swipe_touch_invert": "gestures:workspace_swipe_touch_invert",
+    "gesture_swipe_min_speed": "gestures:workspace_swipe_min_speed_to_force",
+    "gesture_swipe_cancel_ratio": "gestures:workspace_swipe_cancel_ratio",
+    "gesture_swipe_create_new": "gestures:workspace_swipe_create_new",
+    "gesture_swipe_dir_lock": "gestures:workspace_swipe_direction_lock",
+    "gesture_swipe_dir_lock_thresh": "gestures:workspace_swipe_direction_lock_threshold",
+    "gesture_swipe_forever": "gestures:workspace_swipe_forever",
+    "gesture_swipe_use_r": "gestures:workspace_swipe_use_r",
+    "gesture_close_timeout": "gestures:close_max_timeout",
+    "gesture_scroll_snap_grid": "gestures:scrolling:move_snap_to_grid",
+    "gesture_scroll_snap_cursor": "gestures:scrolling:move_snap_cursor",
+    # Cursor
+    "cursor_invisible": "cursor:invisible",
+    "cursor_inactive_timeout": "cursor:inactive_timeout",
+    "cursor_hide_on_key_press": "cursor:hide_on_key_press",
+    "cursor_hide_on_touch": "cursor:hide_on_touch",
+    "cursor_hide_on_tablet": "cursor:hide_on_tablet",
+    "cursor_no_warps": "cursor:no_warps",
+    "cursor_persistent_warps": "cursor:persistent_warps",
+    "cursor_warp_on_ws": "cursor:warp_on_change_workspace",
+    "cursor_warp_on_mon": "cursor:warp_on_monitor_change",
+    "cursor_warp_on_special": "cursor:warp_on_toggle_special",
+    "cursor_no_hw": "cursor:no_hardware_cursors",
+    "cursor_no_break_fs_vrr": "cursor:no_break_fs_vrr",
+    "cursor_min_refresh_rate": "cursor:min_refresh_rate",
+    "cursor_hotspot_padding": "cursor:hotspot_padding",
+    "cursor_zoom_factor": "cursor:zoom_factor",
+    "cursor_zoom_rigid": "cursor:zoom_rigid",
+    "cursor_zoom_disable_aa": "cursor:zoom_disable_aa",
+    "cursor_zoom_detached": "cursor:zoom_detached_camera",
+    "cursor_enable_hyprcursor": "cursor:enable_hyprcursor",
+    "cursor_sync_gsettings": "cursor:sync_gsettings_theme",
+    "cursor_default_monitor": "cursor:default_monitor",
+    # Render, XWayland & System
+    "vrr": "misc:vrr",
+    "allow_tearing": "general:allow_tearing",
+    "direct_scanout": "render:direct_scanout",
+    "cm_enabled": "render:cm_enabled",
+    "cm_auto_hdr": "render:cm_auto_hdr",
+    "cm_sdr_eotf": "render:cm_sdr_eotf",
+    "send_content_type": "render:send_content_type",
+    "new_render_scheduling": "render:new_render_scheduling",
+    "async_commit": "render:async_commit",
+    "non_shader_cm": "render:non_shader_cm",
+    "use_fp16": "render:use_fp16",
+    "expand_undersized": "render:expand_undersized_textures",
+    "xp_mode": "render:xp_mode",
+    "ctm_animation": "render:ctm_animation",
+    "nvidia_anti_flicker": "opengl:nvidia_anti_flicker",
+    "vfr": "debug:vfr",
+    "damage_tracking": "debug:damage_tracking",
+    "render_unfocused_fps": "misc:render_unfocused_fps",
+    "prefer_hdr": "quirks:prefer_hdr",
+    "xwayland_enabled": "xwayland:enabled",
+    "xwayland_nearest": "xwayland:use_nearest_neighbor",
+    "xwayland_zero_scaling": "xwayland:force_zero_scaling",
+    "font_family": "misc:font_family",
+    "disable_hyprland_logo": "misc:disable_hyprland_logo",
+    "disable_splash_rendering": "misc:disable_splash_rendering",
+    "force_default_wallpaper": "misc:force_default_wallpaper",
+    "mouse_move_dpms": "misc:mouse_move_enables_dpms",
+    "key_press_dpms": "misc:key_press_enables_dpms",
+    "layers_hog_kb_focus": "misc:layers_hog_keyboard_focus",
+    "disable_autoreload": "misc:disable_autoreload",
+    "enable_swallow": "misc:enable_swallow",
+    "swallow_regex": "misc:swallow_regex",
+    "allow_lock_restore": "misc:allow_session_lock_restore",
+    "session_lock_xray": "misc:session_lock_xray",
+    "session_lock_blur": "misc:session_lock_blur",
+    "close_special_on_empty": "misc:close_special_on_empty",
+    "on_focus_under_fs": "misc:on_focus_under_fullscreen",
+    "exit_win_retains_fs": "misc:exit_window_retains_fullscreen",
+    "initial_ws_tracking": "misc:initial_workspace_tracking",
+    "middle_click_paste": "misc:middle_click_paste",
+    "enable_anr_dialog": "misc:enable_anr_dialog",
+    "anr_missed_pings": "misc:anr_missed_pings",
+    "screencopy_force_8b": "misc:screencopy_force_8b",
+    "size_limits_tiled": "misc:size_limits_tiled",
+    "disable_scale_notif": "misc:disable_scale_notification",
+    "modal_parent_blocking": "general:modal_parent_blocking",
+    "no_update_news": "ecosystem:no_update_news",
+    "no_donation_nag": "ecosystem:no_donation_nag",
+    "debug_overlay": "debug:overlay",
+    "debug_damage_blink": "debug:damage_blink",
+    "debug_disable_logs": "debug:disable_logs",
+    "debug_suppress_errors": "debug:suppress_errors",
+    "debug_error_limit": "debug:error_limit",
+}
+
+MANGO = {
+    # Windows & Appearance
+    "gaps_in": ["gap_inner_horizontal", "gap_inner_vertical"],
+    "gaps_out": ["gap_outer_horizontal", "gap_outer_vertical"],
+    "smart_gaps": ["smart_gaps"],
+    "border": ["border_px"],
+    "no_border_when_single": ["no_border_when_single"],
+    "radius": ["border_radius"],
+    "no_radius_when_single": ["no_radius_when_single"],
+    "active_opacity": ["focused_opacity"],
+    "inactive_opacity": ["unfocused_opacity"],
+    "dim_inactive": ["dim_enable"],
+    "snap_enabled": ["enable_floating_snap"],
+    "snap_window_gap": ["snap_distance"],
+    "col_active_border": ["focus_color"],
+    "col_inactive_border": ["border_color"],
+    "col_urgent_border": ["urgent_color"],
+    "background_color": ["root_color"],
+    # Layout
+    "dwindle_preserve_split": ["dwindle_preserve_split"],
+    "dwindle_smart_split": ["dwindle_smart_split"],
+    "mango_dwindle_drop_simple_split": ["dwindle_drop_simple_split"],
+    "mango_dwindle_manual_split": ["dwindle_manual_split"],
+    "master_mfact": ["default_master_factor"],
+    "master_new_on_top": ["new_is_master"],
+    "mango_default_master_count": ["default_master_count"],
+    "mango_tag_num": ["tag_num"],
+    "scrolling_column_width": ["scroller_default_proportion"],
+    "scrolling_explicit_widths": ["scroller_proportion_preset"],
+    "mango_scroller_structs": ["scroller_structs"],
+    "mango_scroller_focus_center": ["scroller_focus_center"],
+    "mango_scroller_prefer_center": ["scroller_prefer_center"],
+    "mango_edge_scroller_pointer_focus": ["edge_scroller_pointer_focus"],
+    "mango_scroller_single_prop": ["scroller_default_proportion_single"],
+    "mango_monocle_tab_mode": ["monocle_tab_mode"],
+    "mango_monocle_no_border": ["monocle_no_border"],
+    "mango_monocle_no_gap": ["monocle_no_gap"],
+    "mango_monocle_no_radius": ["monocle_no_radius"],
+    "mango_deck_tab_mode": ["deck_tab_mode"],
+    "mango_scratchpad_width": ["scratchpad_width_ratio"],
+    "mango_scratchpad_height": ["scratchpad_height_ratio"],
+    # Blur
+    "blur": ["blur"],
+    "blur_size": ["blur_params_radius"],
+    "blur_passes": ["blur_params_num_passes"],
+    "blur_new_optimizations": ["blur_optimized"],
+    "blur_layer": ["blur_layer"],
+    "blur_noise": ["blur_params_noise"],
+    "blur_contrast": ["blur_params_contrast"],
+    "blur_brightness": ["blur_params_brightness"],
+    "blur_saturation": ["blur_params_saturation"],
+    # Shadows
+    "shadows": ["shadows"],
+    "shadow_range": ["shadows_blur"],
+    "shadow_spread": ["shadows_size"],
+    "shadow_offset_x": ["shadows_position_x"],
+    "shadow_offset_y": ["shadows_position_y"],
+    "shadow_color": ["shadows_color"],
+    "shadow_only_floating": ["shadow_only_floating"],
+    "layer_shadows": ["layer_shadows"],
+    # Animations
+    "animations": ["animations"],
+    "mango_layer_animations": ["layer_animations"],
+    "mango_anim_type_open": ["animation_type_open"],
+    "mango_anim_type_close": ["animation_type_close"],
+    "mango_anim_fade_in": ["animation_fade_in"],
+    "mango_anim_fade_out": ["animation_fade_out"],
+    "mango_tag_anim_dir": ["tag_animation_direction"],
+    "mango_zoom_initial_ratio": ["zoom_initial_ratio"],
+    "mango_zoom_end_ratio": ["zoom_end_ratio"],
+    "mango_anim_dur_open": ["animation_duration_open"],
+    "mango_anim_dur_close": ["animation_duration_close"],
+    "mango_anim_dur_move": ["animation_duration_move"],
+    "mango_anim_dur_tag": ["animation_duration_tag"],
+    "mango_anim_dur_overview": ["animation_duration_overview"],
+    "mango_anim_dur_focus": ["animation_duration_focus"],
+    # Overview
+    "mango_enable_hotarea": ["enable_hotarea"],
+    "mango_hotarea_size": ["hotarea_size"],
+    "mango_hotarea_disable_fs": ["hotarea_disable_on_fullscreen"],
+    "mango_overview_gap_inner": ["overview_gap_inner"],
+    "mango_overview_gap_outer": ["overview_gap_outer"],
+    "mango_ws_overview_border": ["workspace_overview_border_width"],
+    "mango_ws_overview_gap": ["workspace_overview_gap"],
+    "mango_ws_overview_scroll_dir": ["workspace_overview_scroll_direction"],
+    "mango_ws_overview_unfocused_dim": ["workspace_overview_unfocused_dim_opacity"],
+    # Keyboard
+    "kb_layout": ["xkb_rules_layout"],
+    "kb_variant": ["xkb_rules_variant"],
+    "kb_model": ["xkb_rules_model"],
+    "kb_options": ["xkb_rules_options"],
+    "kb_rules": ["xkb_rules_rules"],
+    "repeat_rate": ["repeat_rate"],
+    "repeat_delay": ["repeat_delay"],
+    "numlock_by_default": ["numlock_on"],
+    # Mouse & Focus
+    "mouse_speed": ["mouse_accel_speed"],
+    "mouse_flat": ["mouse_accel_profile"],
+    "mouse_natural": ["mouse_natural_scrolling"],
+    "mouse_left_handed": ["mouse_left_handed"],
+    "mouse_middle_emulation": ["mouse_middle_button_emulation"],
+    "scroll_factor": ["axis_scroll_factor"],
+    "follow_mouse": ["sloppy_focus"],
+    "focus_on_activate": ["focus_on_activate"],
+    "mango_focus_cross_monitor": ["focus_cross_monitor"],
+    "mango_focus_cross_tag": ["focus_cross_tag"],
+    "mango_drag_tile_to_tile": ["drag_tile_to_tile"],
+    # Touchpad & Gestures
+    "tp_disable": ["disable_trackpad"],
+    "tp_tap": ["tap_to_click"],
+    "tp_tap_and_drag": ["tap_and_drag"],
+    "tp_drag_lock": ["drag_lock"],
+    "tp_natural": ["trackpad_natural_scrolling"],
+    "tp_dwt": ["trackpad_disable_while_typing"],
+    "tp_left_handed": ["trackpad_left_handed"],
+    "tp_middle_emulation": ["trackpad_middle_button_emulation"],
+    "mango_swipe_min_threshold": ["swipe_min_threshold"],
+    # Cursor
+    "cursor_size": ["cursor_size"],
+    "warp_mouse_to_focus": ["warp_cursor"],
+    "mango_cursor_open_warp": ["cursor_open_warp"],
+    # System
+    "mango_idle_ignore_visible": ["idle_inhibit_ignore_visible"],
+    "mango_idle_when_fs": ["idle_inhibit_when_fullscreen"],
+    "mango_float_full_to_top": ["float_full_to_top"],
+}
+
+SWAY = {
+    # Windows & Appearance
+    "gaps_in": "gaps inner {}",
+    "gaps_out": "gaps outer {}",
+    "sway_smart_gaps": "smart_gaps {}",
+    "border": "default_border pixel {}",
+    "sway_smart_borders": "smart_borders {}",
+    "sway_hide_edge_borders": "hide_edge_borders {}",
+    "title_align": "title_align {}",
+    "sway_titlebar_border": "titlebar_border_thickness {}",
+    # Layout
+    "sway_default_orientation": "default_orientation {}",
+    "sway_workspace_layout": "workspace_layout {}",
+    "sway_tiling_drag": "tiling_drag {}",
+    # Overview / Workspaces
+    "sway_ws_back_and_forth": "workspace_auto_back_and_forth {}",
+    "sway_focus_wrapping": "focus_wrapping {}",
+    "sway_focus_on_activation": "focus_on_window_activation {}",
+    "sway_popup_during_fs": "popup_during_fullscreen {}",
+    "sway_show_marks": "show_marks {}",
+    # Keyboard
+    "kb_layout": 'input type:keyboard xkb_layout "{}"',
+    "kb_variant": 'input type:keyboard xkb_variant "{}"',
+    "kb_model": 'input type:keyboard xkb_model "{}"',
+    "kb_options": 'input type:keyboard xkb_options "{}"',
+    "kb_rules": 'input type:keyboard xkb_rules "{}"',
+    "repeat_rate": "input type:keyboard repeat_rate {}",
+    "repeat_delay": "input type:keyboard repeat_delay {}",
+    "numlock_by_default": "input type:keyboard xkb_numlock {}",
+    "sway_capslock": "input type:keyboard xkb_capslock {}",
+    # Mouse & Focus
+    "mouse_speed": "input type:pointer pointer_accel {}",
+    "mouse_flat": "input type:pointer accel_profile {}",
+    "mouse_natural": "input type:pointer natural_scroll {}",
+    "mouse_left_handed": "input type:pointer left_handed {}",
+    "mouse_middle_emulation": "input type:pointer middle_emulation {}",
+    "scroll_factor": "input type:pointer scroll_factor {}",
+    "scroll_button": "input type:pointer scroll_button {}",
+    "scroll_button_lock": "input type:pointer scroll_button_lock {}",
+    "follow_mouse": "focus_follows_mouse {}",
+    # Touchpad
+    "tp_tap": "input type:touchpad tap {}",
+    "tp_tap_and_drag": "input type:touchpad drag {}",
+    "tp_drag_lock": "input type:touchpad drag_lock {}",
+    "tp_natural": "input type:touchpad natural_scroll {}",
+    "tp_dwt": "input type:touchpad dwt {}",
+    "tp_dwtp": "input type:touchpad dwtp {}",
+    "tp_scroll_factor": "input type:touchpad scroll_factor {}",
+    "tp_clickfinger": "input type:touchpad click_method {}",
+    "tp_middle_emulation": "input type:touchpad middle_emulation {}",
+    "tp_tap_button_map": "input type:touchpad tap_button_map {}",
+    "tp_left_handed": "input type:touchpad left_handed {}",
+    "tp_accel_speed": "input type:touchpad pointer_accel {}",
+    "tp_flat": "input type:touchpad accel_profile {}",
+    # Cursor
+    "cursor_inactive_timeout": "seat * hide_cursor {}",
+    "cursor_hide_on_key_press": "seat * hide_cursor when-typing {}",
+    "sway_mouse_warping": "mouse_warping {}",
+    # System
+    "xwayland_enabled": "xwayland {}",
+}
+
+UMBRIEL = {
+    # Windows & Appearance
+    "gaps_in": "layout.gap",
+    "border": "appearance.border_width",
+    "resize_on_border": "input.tiled_edge_resize",
+    "radius": "appearance.corner_radius",
+    "corner_shape": "appearance.corner_shape",
+    "background_color": "colors.backdrop",
+    "title_bar_mode": "appearance.title_bar.mode",
+    "title_bar_height": "appearance.title_bar.height",
+    "title_align": "appearance.title_bar.title_align",
+    "title_bar_button_position": "appearance.title_bar.button_position",
+    "title_bar_button_glyph": "appearance.title_bar.button_glyph",
+    "title_bar_button_background": "appearance.title_bar.button_background",
+    # Layout
+    "umbriel_layout": "layout.mode",
+    "umbriel_client_maximize": "layout.client_maximize",
+    "umbriel_stacking_drop_zones": "layout.stacking.drop_zones",
+    # Blur
+    "blur": "appearance.blur.enabled",
+    "blur_size": "appearance.blur.radius",
+    "blur_passes": "appearance.blur.passes",
+    "blur_include_title_bar": "appearance.blur.include_title_bar",
+    "blur_client_requests": "appearance.blur.client_requests",
+    # Shadows
+    "shadows": "appearance.shadow.enabled",
+    "shadow_range": "appearance.shadow.softness",
+    "shadow_offset_x": "appearance.shadow.offset_x",
+    "shadow_offset_y": "appearance.shadow.offset_y",
+    # Animations
+    "animations": "animation.enabled",
+    "umbriel_anim_duration": "animation.duration_ms",
+    "umbriel_anim_curve": "animation.curve",
+    "umbriel_anim_overview_duration": "animation.overview.duration_ms",
+    "umbriel_anim_win_in_scale": "animation.windows_in.scale",
+    "umbriel_anim_win_out_scale": "animation.windows_out.scale",
+    # Keyboard
+    "kb_layout": "input.keyboard.layout",
+    "kb_variant": "input.keyboard.variant",
+    "kb_model": "input.keyboard.model",
+    "kb_options": "input.keyboard.options",
+    "repeat_rate": "input.keyboard.repeat_rate",
+    "repeat_delay": "input.keyboard.repeat_delay",
+    "numlock_by_default": "input.keyboard.numlock_toggle",
+    # Mouse & Focus
+    "mouse_speed": "input.mouse.sensitivity",
+    "mouse_flat": "input.mouse.accel_profile",
+    "mouse_natural": "input.mouse.natural_scroll",
+    "mouse_left_handed": "input.mouse.left_handed",
+    "follow_mouse": "input.focus.follows_mouse",
+    "focus_on_activate": "general.focus_on_activate",
+    "umbriel_hover_raises": "input.focus.hover_raises",
+    "umbriel_hover_raise_delay": "input.focus.hover_raise_delay_ms",
+    "umbriel_refocus_raises": "input.focus.refocus_raises",
+    # Touchpad
+    "tp_tap": "input.touchpad.tap",
+    "tp_natural": "input.touchpad.natural_scroll",
+    "tp_dwt": "input.touchpad.disable_while_typing",
+    # Cursor
+    "cursor_theme": "input.cursor.theme",
+    "cursor_size": "input.cursor.size",
+    "cursor_inactive_timeout": "input.cursor.hide_timeout_ms",
+    "cursor_hide_on_key_press": "input.cursor.hide_when_typing",
+    # System
+    "xwayland_enabled": "general.xwayland",
+    "xwayland_native_res": "general.xwayland_native_resolution",
+    "xwayland_xsettings": "general.xwayland_xsettings",
+    "nvidia_anti_flicker": "general.nvidia_sync_workaround",
+    "modal_parent_blocking": "general.attach_modal_dialogs",
+}
+
+NIRI = [
+    # Windows & Appearance
+    "gaps_in", "border", "radius", "active_opacity", "inactive_opacity",
+    "focus_ring", "focus_ring_width", "focus_ring_active_color", "focus_ring_inactive_color",
+    "col_active_border", "col_inactive_border", "col_urgent_border",
+    # Layout
+    "scrolling_column_width", "niri_center_focused_column", "niri_always_center_single",
+    "niri_empty_ws_above_first", "niri_default_column_display",
+    "niri_strut_top", "niri_strut_bottom", "niri_strut_left", "niri_strut_right",
+    # Shadows
+    "shadows", "shadow_range", "shadow_spread", "shadow_offset_x", "shadow_offset_y",
+    "shadow_color", "shadow_draw_behind",
+    # Animations
+    "animations", "niri_anim_slowdown",
+    # Tabs
+    "niri_tab_indicator", "niri_tab_hide_single", "niri_tab_place_within",
+    "niri_tab_position", "niri_tab_width", "niri_tab_gap", "niri_tab_gaps_between",
+    "niri_tab_corner_radius",
+    # Overview
+    "niri_overview_zoom", "niri_overview_backdrop", "niri_hotkey_overlay_skip",
+    # Keyboard
+    "kb_layout", "kb_variant", "kb_model", "kb_options", "kb_rules",
+    "repeat_rate", "repeat_delay", "numlock_by_default", "niri_track_layout",
+    # Mouse & Focus
+    "mouse_speed", "mouse_flat", "mouse_natural", "mouse_left_handed", "mouse_middle_emulation",
+    "scroll_factor", "scroll_button", "scroll_button_lock", "follow_mouse",
+    # Touchpad
+    "tp_disable", "tp_tap", "tp_tap_and_drag", "tp_drag_lock", "tp_natural",
+    "tp_dwt", "tp_dwtp", "tp_scroll_factor", "tp_clickfinger", "tp_middle_emulation",
+    "tp_tap_button_map", "tp_left_handed", "tp_disabled_on_ext_mouse",
+    "tp_accel_speed", "tp_flat",
+    # Cursor
+    "cursor_theme", "cursor_size", "cursor_inactive_timeout",
+    "cursor_hide_on_key_press", "warp_mouse_to_focus",
+    # System
+    "niri_prefer_no_csd", "niri_disable_power_key",
+]
+
+SUPPORTED = {
+    "hyprland": list(HYPR),
+    "mango": list(MANGO),
+    "sway": list(SWAY),
+    "umbriel": list(UMBRIEL),
+    "niri": list(NIRI),
+}
+
+BIND_MODS = ("SUPER", "CTRL", "ALT", "SHIFT")
+
+_BASE_BIND_ACTIONS = [
+    "exec", "close", "fullscreen", "float",
+    "focus_left", "focus_right", "focus_up", "focus_down",
+    "move_left", "move_right", "move_up", "move_down",
+    "ws_switch", "ws_move",
+]
+
+BIND_ACTIONS = {
+    "hyprland": _BASE_BIND_ACTIONS + ["pin", "reload", "exit"],
+    "niri": _BASE_BIND_ACTIONS + ["overview", "exit"],
+    "sway": _BASE_BIND_ACTIONS + ["reload", "exit"],
+    "mango": _BASE_BIND_ACTIONS + ["overview", "reload", "exit"],
+    "umbriel": _BASE_BIND_ACTIONS + ["pin", "overview", "exit"],
+}
+
+
+def clean_binds(comp, raw):
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("binds must be a list")
+    allowed = set(BIND_ACTIONS[comp])
+    cleaned = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("invalid bind entry")
+        mods_in = item.get("mods") or []
+        if not isinstance(mods_in, list):
+            raise ValueError("invalid bind mods")
+        mods = [m for m in BIND_MODS if m in mods_in]
+        key = str(item.get("key") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
+            raise ValueError("invalid bind key: " + key)
+        action = str(item.get("action") or "").strip()
+        if action not in allowed:
+            raise ValueError("unsupported bind action: " + action)
+        arg = str(item.get("arg") or "").strip()
+        if action == "exec":
+            if not arg or len(arg) > 240 or any(ord(c) < 32 for c in arg):
+                raise ValueError("invalid command for exec bind")
+            if comp == "mango" and "," in arg:
+                raise ValueError("mango spawn command cannot contain commas")
+        elif action in ("ws_switch", "ws_move"):
+            if not re.fullmatch(r"\d{1,2}", arg) or not (1 <= int(arg) <= 20):
+                raise ValueError("workspace must be 1..20")
+            arg = str(int(arg))
+        else:
+            arg = ""
+        cleaned.append({
+            "mods": mods,
+            "key": key,
+            "action": action,
+            "arg": arg,
+            "repeat": bool(item.get("repeat", False)),
+            "locked": bool(item.get("locked", False)),
+        })
+    return cleaned
+
+
+def existing_binds(comp, main, ours):
+    out = []
+    if comp == "hyprland":
+        try:
+            r = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, text=True, timeout=3)
+            if r.returncode == 0 and r.stdout.strip().startswith("["):
+                for b in json.loads(r.stdout):
+                    mask = int(b.get("modmask") or 0)
+                    mods = []
+                    if mask & 64:
+                        mods.append("SUPER")
+                    if mask & 4:
+                        mods.append("CTRL")
+                    if mask & 8:
+                        mods.append("ALT")
+                    if mask & 1:
+                        mods.append("SHIFT")
+                    key = str(b.get("key") or "")
+                    if not key:
+                        continue
+                    disp = str(b.get("dispatcher") or "")
+                    arg = str(b.get("arg") or "")
+                    if disp.startswith("HL.Dispatcher(") and disp.endswith(")"):
+                        disp = disp[14:-1]
+                        if re.fullmatch(r"\d+", arg):
+                            arg = ""
+                    out.append({
+                        "combo": " + ".join(mods + [key]),
+                        "action": disp,
+                        "detail": arg,
+                    })
+                return out[:120]
+        except Exception:
+            pass
+    elif comp == "sway":
+        text = gather(main, r"\s*include\s+(.+)", ours)
+        for m in re.finditer(r"(?m)^\s*bindsym\s+(?:--\S+\s+)*(\S+)\s+(.+?)\s*$", text):
+            out.append({"combo": m.group(1), "action": m.group(2).split()[0], "detail": m.group(2)})
+    elif comp == "mango":
+        text = gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)
+        for m in re.finditer(r"(?m)^\s*bind\s*=\s*([^,\n]+),([^,\n]+),([^,\n]+),?(.*)$", text):
+            mods = "" if m.group(1).strip().lower() == "none" else m.group(1).strip() + " + "
+            out.append({"combo": mods + m.group(2).strip(), "action": m.group(3).strip(), "detail": m.group(4).strip()})
+    elif comp == "niri":
+        kb_blk = block(niri_text(main, ours), "binds") or ""
+        for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_+]+)[^{]*\{\s*([^;}\n]+)", kb_blk):
+            out.append({"combo": m.group(1), "action": m.group(2).strip().rstrip(";"), "detail": ""})
+    elif comp == "umbriel":
+        kb = toml_merged(main, ours).get("keybinds", {})
+        if isinstance(kb, dict):
+            for combo, val in kb.items():
+                act = val.get("action", "") if isinstance(val, dict) else str(val)
+                out.append({"combo": str(combo), "action": str(act), "detail": ""})
+    return out[:120]
+
+
+def render_binds(comp, binds, ours):
+    if not binds:
+        return ""
+    if comp == "hyprland":
+        if ours.suffix == ".lua":
+            lines = []
+            for b in binds:
+                combo = " + ".join(b["mods"] + [b["key"]])
+                act, arg = b["action"], b["arg"]
+                dsp = {
+                    "exec": "hl.dsp.exec_cmd(%s)" % json.dumps(arg),
+                    "close": "hl.dsp.window.close()",
+                    "fullscreen": 'hl.dsp.window.fullscreen({ action = "toggle" })',
+                    "float": 'hl.dsp.window.float({ action = "toggle" })',
+                    "pin": 'hl.dsp.window.pin({ action = "toggle" })',
+                    "focus_left": 'hl.dsp.focus({ direction = "left" })',
+                    "focus_right": 'hl.dsp.focus({ direction = "right" })',
+                    "focus_up": 'hl.dsp.focus({ direction = "up" })',
+                    "focus_down": 'hl.dsp.focus({ direction = "down" })',
+                    "move_left": 'hl.dsp.window.move({ direction = "l" })',
+                    "move_right": 'hl.dsp.window.move({ direction = "r" })',
+                    "move_up": 'hl.dsp.window.move({ direction = "u" })',
+                    "move_down": 'hl.dsp.window.move({ direction = "d" })',
+                    "ws_switch": "hl.dsp.focus({ workspace = %s })" % json.dumps(arg),
+                    "ws_move": "hl.dsp.window.move({ workspace = %s })" % json.dumps(arg),
+                    "reload": 'hl.dsp.exec_cmd("hyprctl reload")',
+                    "exit": 'hl.dsp.exec_cmd("hyprctl dispatch exit")',
+                }[act]
+                opts = []
+                if b["repeat"]:
+                    opts.append("repeating = true")
+                if b["locked"]:
+                    opts.append("locked = true")
+                if opts:
+                    lines.append("hl.bind(%s, %s, { %s })" % (json.dumps(combo), dsp, ", ".join(opts)))
+                else:
+                    lines.append("hl.bind(%s, %s)" % (json.dumps(combo), dsp))
+            return "\n" + "\n".join(lines) + "\n"
+        lines = []
+        for b in binds:
+            kw = "bind" + ("e" if b["repeat"] else "") + ("l" if b["locked"] else "")
+            mods = " ".join(b["mods"])
+            act, arg = b["action"], b["arg"]
+            rhs = {
+                "exec": "exec, " + arg,
+                "close": "killactive,",
+                "fullscreen": "fullscreen, 0",
+                "float": "togglefloating,",
+                "pin": "pin,",
+                "focus_left": "movefocus, l",
+                "focus_right": "movefocus, r",
+                "focus_up": "movefocus, u",
+                "focus_down": "movefocus, d",
+                "move_left": "movewindow, l",
+                "move_right": "movewindow, r",
+                "move_up": "movewindow, u",
+                "move_down": "movewindow, d",
+                "ws_switch": "workspace, " + arg,
+                "ws_move": "movetoworkspace, " + arg,
+                "reload": "exec, hyprctl reload",
+                "exit": "exit,",
+            }[act]
+            lines.append("%s = %s, %s, %s" % (kw, mods, b["key"], rhs))
+        return "\n".join(lines) + "\n"
+
+    if comp == "mango":
+        lines = []
+        for b in binds:
+            mods = "+".join(b["mods"]) if b["mods"] else "none"
+            act, arg = b["action"], b["arg"]
+            rhs = {
+                "exec": "spawn," + arg,
+                "close": "killclient,",
+                "fullscreen": "togglefullscreen,",
+                "float": "togglefloating,",
+                "focus_left": "focusdir,left",
+                "focus_right": "focusdir,right",
+                "focus_up": "focusdir,up",
+                "focus_down": "focusdir,down",
+                "move_left": "move_client,left",
+                "move_right": "move_client,right",
+                "move_up": "move_client,up",
+                "move_down": "move_client,down",
+                "ws_switch": "view,%s,0" % arg,
+                "ws_move": "tag,%s,0" % arg,
+                "overview": "toggleworkspaceoverview,all",
+                "reload": "reload_config",
+                "exit": "quit",
+            }[act]
+            lines.append("bind=%s,%s,%s" % (mods, b["key"], rhs))
+        return "\n".join(lines) + "\n"
+
+    if comp == "sway":
+        mod_map = {"SUPER": "Mod4", "CTRL": "Control", "ALT": "Mod1", "SHIFT": "Shift"}
+        lines = []
+        for b in binds:
+            combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
+            flags = " --locked" if b["locked"] else ""
+            act, arg = b["action"], b["arg"]
+            rhs = {
+                "exec": "exec " + arg,
+                "close": "kill",
+                "fullscreen": "fullscreen toggle",
+                "float": "floating toggle",
+                "focus_left": "focus left",
+                "focus_right": "focus right",
+                "focus_up": "focus up",
+                "focus_down": "focus down",
+                "move_left": "move left",
+                "move_right": "move right",
+                "move_up": "move up",
+                "move_down": "move down",
+                "ws_switch": "workspace number " + arg,
+                "ws_move": "move container to workspace number " + arg,
+                "reload": "reload",
+                "exit": "exit",
+            }[act]
+            lines.append("bindsym%s %s %s" % (flags, combo, rhs))
+        return "\n".join(lines) + "\n"
+
+    if comp == "umbriel":
+        mod_map = {"SUPER": "Mod", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
+        lines = ["\n[keybinds]"]
+        for b in binds:
+            combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
+            act, arg = b["action"], b["arg"]
+            rhs = {
+                "exec": "spawn " + arg,
+                "close": "window-close",
+                "fullscreen": "window-toggle-fullscreen",
+                "float": "window-toggle-floating",
+                "pin": "window-toggle-pinned",
+                "focus_left": "window-focus-left",
+                "focus_right": "window-focus-right",
+                "focus_up": "window-focus-up",
+                "focus_down": "window-focus-down",
+                "move_left": "column-move-left",
+                "move_right": "column-move-right",
+                "move_up": "window-move-up",
+                "move_down": "window-move-down",
+                "ws_switch": "workspace-switch --index " + arg,
+                "ws_move": "window-move-to-workspace --index " + arg,
+                "overview": "overview-toggle",
+                "exit": "session-quit",
+            }[act]
+            parts = ["action = %s" % json.dumps(rhs), "repeat = %s" % ("true" if b["repeat"] else "false")]
+            if b["locked"]:
+                parts.append("allow_when_locked = true")
+            lines.append("%s = { %s }" % (json.dumps(combo), ", ".join(parts)))
+        return "\n".join(lines) + "\n"
+
+    # Niri KDL
+    mod_map = {"SUPER": "Mod", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
+    lines = ["binds {"]
+    for b in binds:
+        combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
+        attrs = []
+        if not b["repeat"]:
+            attrs.append("repeat=false")
+        if b["locked"]:
+            attrs.append("allow-when-locked=true")
+        attr_s = (" " + " ".join(attrs)) if attrs else ""
+        act, arg = b["action"], b["arg"]
+        rhs = {
+            "exec": "spawn-sh %s" % json.dumps(arg),
+            "close": "close-window",
+            "fullscreen": "fullscreen-window",
+            "float": "toggle-window-floating",
+            "focus_left": "focus-column-left",
+            "focus_right": "focus-column-right",
+            "focus_up": "focus-window-up",
+            "focus_down": "focus-window-down",
+            "move_left": "move-column-left",
+            "move_right": "move-column-right",
+            "move_up": "move-window-up",
+            "move_down": "move-window-down",
+            "ws_switch": "focus-workspace " + arg,
+            "ws_move": "move-column-to-workspace " + arg,
+            "overview": "toggle-overview",
+            "exit": "quit",
+        }[act]
+        lines.append("    %s%s { %s; }" % (combo, attr_s, rhs))
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def paths(comp):
+    if comp == "hyprland":
+        d = CONF / "hypr"
+        lua = (d / "hyprland.lua").exists()
+        return d / ("hyprland.lua" if lua else "hyprland.conf"), d / (NAME.replace("-", "_") + (".lua" if lua else ".conf"))
+    if comp == "niri":
+        main = Path(os.environ.get("NIRI_CONFIG") or CONF / "niri/config.kdl")
+        return main, main.parent / (NAME + ".kdl")
+    main = CONF / {"sway": "sway/config", "mango": "mango/config.conf", "umbriel": "umbriel/config.toml"}[comp]
+    return main, main.parent / (NAME + {"sway": ".sway", "mango": ".conf", "umbriel": ".toml"}[comp])
+
+
+def normalize_color(value):
+    s = str(value).strip()
+    m = re.fullmatch(r"rgba\(\s*([0-9A-Fa-f]{8})\s*\)", s)
+    if m:
+        return "#" + m.group(1).lower()
+    m = re.fullmatch(r"rgb\(\s*([0-9A-Fa-f]{6})\s*\)", s)
+    if m:
+        return "#" + m.group(1).lower() + "ff"
+    m = re.fullmatch(r"#?([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?", s)
+    if m:
+        return "#" + m.group(1).lower() + (m.group(2).lower() if m.group(2) else "ff")
+    m = re.fullmatch(r"#([0-9A-Fa-f]{3})([0-9A-Fa-f])?", s)
+    if m:
+        rgb = "".join(c * 2 for c in m.group(1))
+        a = (m.group(2) * 2) if m.group(2) else "ff"
+        return "#" + (rgb + a).lower()
+    m = re.fullmatch(r"0[xX]([0-9A-Fa-f]{8})", s)
+    if m:
+        return "#" + m.group(1).lower()
+    raise ValueError("invalid color: " + s)
+
+
+def hypr_raw_color_to_hex(raw):
+    """Hyprland descriptions/getoption report colors as AARRGGBB (optionally with ' 0deg')."""
+    tok = str(raw).strip().split()[0]
+    if tok.startswith(("#", "rgba(", "rgb(")):
+        return normalize_color(tok)
+    if tok.startswith(("0x", "0X")):
+        tok = tok[2:]
+    if re.fullmatch(r"[0-9A-Fa-f]{8}", tok):
+        # AARRGGBB -> #RRGGBBAA
+        return "#" + (tok[2:8] + tok[0:2]).lower()
+    if re.fullmatch(r"[0-9A-Fa-f]{6}", tok):
+        return "#" + tok.lower() + "ff"
+    return normalize_color(tok)
+
+
+def hex_to_hypr_rgba(hex_color):
+    c = normalize_color(hex_color)
+    return "rgba(%s)" % c[1:]
+
+
+def hex_to_0x_rgba(hex_color):
+    c = normalize_color(hex_color)
+    return "0x%s" % c[1:]
+
+
+def clean(key, value):
+    spec = KEYS[key]
+    kind = spec[0]
+    if kind is bool:
+        if isinstance(value, str):
+            return value.strip().lower() not in ("0", "false", "no", "off", "disabled", "")
+        return bool(value)
+    if kind == "color":
+        return normalize_color(value)
+    if kind == "enum":
+        s = str(value).strip()
+        if s not in spec[1]:
+            raise ValueError("bad value for %s: %s" % (key, s))
+        return s
+    if kind is str:
+        s = str(value).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_:,()+\-./ ]{0,160}", s) or (key == "kb_layout" and not s):
+            raise ValueError("bad value for " + key)
+        return s
+    return kind(round(max(spec[1], min(spec[2], float(value))), 4))
+
+
+def onoff(v, yes="enabled", no="disabled"):
+    return yes if v else no
+
+
+# ---------- reading ----------
+def read(path):
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
+
+
+def gather(path, pattern, skip, seen=None):
+    """Config text with includes expanded in place, without our own file."""
+    seen = seen if seen is not None else set()
+    path = path.resolve()
+    if path in seen or path == skip.resolve():
+        return ""
+    seen.add(path)
+    out = []
+    for line in read(path).splitlines():
+        m = re.match(pattern, line)
+        if m:
+            target = os.path.expandvars(os.path.expanduser(m.group(1).strip().strip("\"'")))
+            for p in sorted(path.parent.glob(target) if not os.path.isabs(target) else Path("/").glob(target[1:])):
+                out.append(gather(p, pattern, skip, seen))
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def niri_text(main, ours):
+    text = gather(main, r'\s*include\s+(?:optional=true\s+)?("[^"]+")', ours)
+    return "\n".join(l for l in text.splitlines() if not l.strip().startswith(("//", "/-")))
+
+
+def block(text, name):
+    """Body of the last `name { ... }` node, or None."""
+    found = None
+    for m in re.finditer(r"(?<![\w-])" + re.escape(name) + r"\s*\{", text):
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        found = text[m.end():i - 1]
+    return found
+
+
+def niri_current(main, ours):
+    t = niri_text(main, ours)
+    out = {}
+
+    def num(body, name):
+        m = re.search(r"(?<![\w-])" + re.escape(name) + r'\s+"?(-?[\d.]+)', body or "")
+        return float(m.group(1)) if m else None
+
+    def word(body, name):
+        m = re.search(r"(?<![\w-])" + re.escape(name) + r'\s+"([^"]*)"', body or "")
+        return m.group(1) if m else None
+
+    def flag(body, name):
+        return bool(re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])(?!\s+false)", body or ""))
+
+    def has_false(body, name):
+        return bool(re.search(r"(?<![\w-])" + re.escape(name) + r"\s+false(?![\w-])", body or ""))
+
+    layout = block(t, "layout") or ""
+    out["gaps_in"] = num(layout, "gaps")
+    out["niri_center_focused_column"] = word(layout, "center-focused-column")
+    out["niri_always_center_single"] = flag(layout, "always-center-single-column")
+    out["niri_empty_ws_above_first"] = flag(layout, "empty-workspace-above-first")
+    out["niri_default_column_display"] = word(layout, "default-column-display")
+    dcw = block(layout, "default-column-width")
+    if dcw is not None:
+        out["scrolling_column_width"] = num(dcw, "proportion")
+
+    border = block(layout, "border")
+    if border is not None:
+        out["border"] = 0 if flag(border, "off") else num(border, "width")
+        out["col_active_border"] = word(border, "active-color")
+        out["col_inactive_border"] = word(border, "inactive-color")
+        out["col_urgent_border"] = word(border, "urgent-color")
+
+    fring = block(layout, "focus-ring")
+    if fring is not None:
+        out["focus_ring"] = not flag(fring, "off")
+        out["focus_ring_width"] = num(fring, "width")
+        out["focus_ring_active_color"] = word(fring, "active-color")
+        out["focus_ring_inactive_color"] = word(fring, "inactive-color")
+
+    sh = block(layout, "shadow")
+    if sh is not None:
+        out["shadows"] = flag(sh, "on") and not flag(sh, "off")
+        out["shadow_range"] = num(sh, "softness")
+        out["shadow_spread"] = num(sh, "spread")
+        out["shadow_color"] = word(sh, "color")
+        out["shadow_draw_behind"] = flag(sh, "draw-behind-window")
+        mo = re.search(r"offset\b[^\n]*", sh)
+        if mo:
+            mx = re.search(r"x=(-?\d+)", mo.group(0))
+            my = re.search(r"y=(-?\d+)", mo.group(0))
+            if mx:
+                out["shadow_offset_x"] = int(mx.group(1))
+            if my:
+                out["shadow_offset_y"] = int(my.group(1))
+
+    struts = block(layout, "struts")
+    if struts is not None:
+        for side in ("top", "bottom", "left", "right"):
+            v = num(struts, side)
+            if v is not None:
+                out["niri_strut_" + side] = v
+
+    tab = block(layout, "tab-indicator")
+    if tab is not None:
+        out["niri_tab_indicator"] = not flag(tab, "off")
+        out["niri_tab_hide_single"] = flag(tab, "hide-when-single-tab")
+        out["niri_tab_place_within"] = flag(tab, "place-within-column")
+        out["niri_tab_position"] = word(tab, "position")
+        out["niri_tab_width"] = num(tab, "width")
+        out["niri_tab_gap"] = num(tab, "gap")
+        out["niri_tab_gaps_between"] = num(tab, "gaps-between-tabs")
+        out["niri_tab_corner_radius"] = num(tab, "corner-radius")
+
+    out["radius"] = num(t, "geometry-corner-radius")
+    out["niri_prefer_no_csd"] = flag(t, "prefer-no-csd")
+
+    anims = block(t, "animations")
+    if anims is not None:
+        out["animations"] = not flag(anims, "off")
+        out["niri_anim_slowdown"] = num(anims, "slowdown")
+
+    ov = block(t, "overview")
+    if ov is not None:
+        out["niri_overview_zoom"] = num(ov, "zoom")
+        out["niri_overview_backdrop"] = word(ov, "backdrop-color")
+
+    hko = block(t, "hotkey-overlay")
+    if hko is not None:
+        out["niri_hotkey_overlay_skip"] = flag(hko, "skip-at-startup")
+
+    cur_blk = block(t, "cursor")
+    if cur_blk is not None:
+        out["cursor_theme"] = word(cur_blk, "xcursor-theme")
+        out["cursor_size"] = num(cur_blk, "xcursor-size")
+        out["cursor_hide_on_key_press"] = flag(cur_blk, "hide-when-typing")
+        ms = num(cur_blk, "hide-after-inactive-ms")
+        if ms is not None:
+            out["cursor_inactive_timeout"] = round(ms / 1000.0)
+
+    inp = block(t, "input") or ""
+    if inp:
+        out["follow_mouse"] = flag(inp, "focus-follows-mouse")
+        out["warp_mouse_to_focus"] = flag(inp, "warp-mouse-to-focus")
+        out["niri_disable_power_key"] = flag(inp, "disable-power-key-handling")
+
+    keyboard = block(inp, "keyboard") or block(t, "keyboard") or ""
+    xkb = block(keyboard, "xkb") or ""
+    for key, name in (("kb_layout", "layout"), ("kb_variant", "variant"), ("kb_model", "model"),
+                      ("kb_options", "options"), ("kb_rules", "rules")):
+        out[key] = word(xkb, name)
+    out["repeat_rate"] = num(keyboard, "repeat-rate")
+    out["repeat_delay"] = num(keyboard, "repeat-delay")
+    if keyboard:
+        out["numlock_by_default"] = flag(keyboard, "numlock")
+        out["niri_track_layout"] = word(keyboard, "track-layout")
+
+    pad = block(inp, "touchpad") if inp else block(t, "touchpad")
+    if pad is not None:
+        out["tp_disable"] = flag(pad, "off")
+        out["tp_tap"] = flag(pad, "tap")
+        out["tp_tap_and_drag"] = not has_false(pad, "drag")
+        out["tp_drag_lock"] = flag(pad, "drag-lock")
+        out["tp_natural"] = flag(pad, "natural-scroll")
+        out["tp_dwt"] = flag(pad, "dwt")
+        out["tp_dwtp"] = flag(pad, "dwtp")
+        out["tp_scroll_factor"] = num(pad, "scroll-factor")
+        out["tp_clickfinger"] = word(pad, "click-method") == "clickfinger"
+        out["tp_middle_emulation"] = flag(pad, "middle-emulation")
+        out["tp_tap_button_map"] = word(pad, "tap-button-map")
+        out["tp_left_handed"] = flag(pad, "left-handed")
+        out["tp_disabled_on_ext_mouse"] = flag(pad, "disabled-on-external-mouse")
+        out["tp_accel_speed"] = num(pad, "accel-speed")
+        out["tp_flat"] = word(pad, "accel-profile") == "flat"
+
+    mouse = block(inp, "mouse") if inp else block(t, "mouse")
+    if mouse is not None:
+        out["mouse_natural"] = flag(mouse, "natural-scroll")
+        out["mouse_speed"] = num(mouse, "accel-speed") if num(mouse, "accel-speed") is not None else 0.0
+        out["mouse_flat"] = word(mouse, "accel-profile") == "flat"
+        out["mouse_left_handed"] = flag(mouse, "left-handed")
+        out["mouse_middle_emulation"] = flag(mouse, "middle-emulation")
+        out["scroll_factor"] = num(mouse, "scroll-factor")
+        out["scroll_button"] = num(mouse, "scroll-button")
+        out["scroll_button_lock"] = flag(mouse, "scroll-button-lock")
+    return out
+
+
+def toml_merged(main, ours):
+    import tomllib
+
+    def merge(a, b):
+        for k, v in b.items():
+            a[k] = merge(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+        return a
+
+    def load(path, depth=0):
+        if depth > 8 or path.resolve() == ours.resolve() or not path.exists():
+            return {}
+        data = tomllib.loads(path.read_text())
+        inc = data.pop("include", {})
+        result = {}
+        for f in inc.get("files", []) + inc.get("optional", {}).get("files", []):
+            p = Path(os.path.expandvars(os.path.expanduser(f)))
+            merge(result, load(p if p.is_absolute() else path.parent / p, depth + 1))
+        return merge(result, data)
+
+    return load(main)
+
+
+def hypr_descriptions():
+    """Fetch all Hyprland options + current values in a single fast call (~13ms)."""
+    try:
+        r = subprocess.run(["hyprctl", "descriptions", "-j"], capture_output=True, text=True, timeout=4)
+        if r.returncode == 0 and r.stdout.strip().startswith("["):
+            return {item["name"]: item for item in json.loads(r.stdout) if "name" in item}
+    except Exception:
+        pass
+    return None
+
+
+def _parse_hypr_val(key, v):
+    if v is None:
+        return None
+    if isinstance(v, str) and v in ("[[EMPTY]]", "[[Auto]]"):
+        return ""
+    if key in ("gaps_in", "gaps_out", "float_gaps"):
+        return str(v).split()[0]
+    if key == "mouse_flat":
+        return str(v) == "flat"
+    if key == "follow_mouse":
+        return str(v) not in ("0", "False", "false")
+    if key == "tp_drag_lock":
+        return str(v) not in ("0", "False", "false")
+    if KEYS[key][0] == "color":
+        return hypr_raw_color_to_hex(v)
+    return v
+
+
+def current(comp, main, ours, hypr_desc=None):
+    out = {}
+    if comp == "hyprland":
+        if hypr_desc:
+            for key, option in HYPR.items():
+                if option in hypr_desc and "current" in hypr_desc[option]:
+                    try:
+                        out[key] = _parse_hypr_val(key, hypr_desc[option]["current"])
+                    except ValueError:
+                        pass
+        else:
+            for key, option in HYPR.items():
+                try:
+                    data = json.loads(subprocess.run(["hyprctl", "getoption", option, "-j"], capture_output=True, text=True, timeout=3).stdout)
+                except Exception:
+                    continue
+                for field in ("int", "float", "bool", "str", "custom", "css"):
+                    if field in data:
+                        try:
+                            out[key] = _parse_hypr_val(key, data[field])
+                        except ValueError:
+                            pass
+                        break
+    elif comp == "mango":
+        pairs = dict(re.findall(r"(?m)^\s*(\w+)\s*=\s*([^#\n]*?)\s*$", gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)))
+        for key, names in MANGO.items():
+            if names[0] in pairs:
+                raw = pairs[names[0]].strip()
+                if key == "mouse_flat":
+                    out[key] = raw == "1"
+                else:
+                    out[key] = raw
+    elif comp == "sway":
+        text = gather(main, r"\s*include\s+(.+)", ours)
+        for key, form in SWAY.items():
+            prefix = form.split("{")[0].rstrip(' "')
+            if key == "cursor_inactive_timeout":
+                rx = r"(?m)^\s*seat\s+\*\s+hide_cursor\s+(\d+)\s*$"
+            else:
+                rx = r"(?m)^\s*" + re.escape(prefix) + r'\s+"?([^"\n#]+?)"?\s*$'
+            found = re.findall(rx, text)
+            if found:
+                v = found[-1].strip()
+                if key == "mouse_flat" or key == "tp_flat":
+                    out[key] = v == "flat"
+                elif key == "tp_clickfinger":
+                    out[key] = v == "clickfinger"
+                elif key == "cursor_inactive_timeout":
+                    try:
+                        out[key] = round(float(v) / 1000.0)
+                    except ValueError:
+                        pass
+                elif key == "xwayland_enabled":
+                    out[key] = v != "disable"
+                elif KEYS[key][0] is bool:
+                    out[key] = v in ("enabled", "enable", "yes", "on", "true", "1")
+                else:
+                    out[key] = v
+    elif comp == "umbriel":
+        data = toml_merged(main, ours)
+        for key, dotted in UMBRIEL.items():
+            node = data
+            for part in dotted.split("."):
+                node = node.get(part) if isinstance(node, dict) else None
+            if node is not None:
+                if key == "mouse_flat":
+                    out[key] = node == "flat"
+                elif key == "follow_mouse":
+                    out[key] = node != "off"
+                elif key == "cursor_inactive_timeout":
+                    out[key] = round(float(node) / 1000.0)
+                else:
+                    out[key] = node
+    else:
+        out = niri_current(main, ours)
+
+    result = {}
+    for key, v in out.items():
+        if v is None or key not in KEYS:
+            continue
+        try:
+            result[key] = clean(key, v)
+        except ValueError:
+            pass
+    return result
+
+
+# ---------- writing ----------
+def render(comp, state, main, ours):
+    note = "Written by the Compositor Settings plugin for Serpantinum"
+    binds = state.get("__binds") or []
+    opts = {k: v for k, v in state.items() if k != "__binds"}
+    if comp == "hyprland":
+        def val(k, v):
+            if k == "mouse_flat":
+                return "flat" if v else "adaptive"
+            if k in ("follow_mouse", "tp_drag_lock"):
+                return int(v)
+            if KEYS[k][0] == "color":
+                return hex_to_hypr_rgba(v)
+            return v
+
+        if ours.suffix == ".conf":
+            lines = ["# " + note]
+            for k, v in opts.items():
+                rv = val(k, v)
+                lines.append("%s = %s" % (HYPR[k], str(rv).lower() if isinstance(rv, bool) else rv))
+            return "\n".join(lines) + "\n" + render_binds(comp, binds, ours)
+
+        tree = {}
+        for k, v in opts.items():
+            parts = re.split(r"[:.]", HYPR[k].replace("-", "_"))
+            *parents, leaf = parts
+            node = tree
+            for p in parents:
+                node = node.setdefault(p, {})
+            node[leaf] = val(k, v)
+
+        def lua(x, pad):
+            if isinstance(x, dict):
+                return "{\n" + "".join("%s  %s = %s,\n" % (pad, k, lua(v, pad + "  ")) for k, v in x.items()) + pad + "}"
+            return json.dumps(x)
+        head = "-- %s\n" % note
+        cfg = ("hl.config(%s)\n" % lua(tree, "")) if tree else ""
+        return head + cfg + render_binds(comp, binds, ours)
+
+    if comp == "mango":
+        lines = ["# " + note]
+        for k, v in opts.items():
+            if k == "mouse_flat":
+                v = 1 if v else 2
+            elif KEYS[k][0] == "color":
+                v = hex_to_0x_rgba(v)
+            elif isinstance(v, bool):
+                v = int(v)
+            lines += ["%s=%s" % (n, v) for n in MANGO[k]]
+        return "\n".join(lines) + "\n" + render_binds(comp, binds, ours)
+
+    if comp == "sway":
+        lines = ["# " + note]
+        for k, v in opts.items():
+            if k in ("mouse_flat", "tp_flat"):
+                v = "flat" if v else "adaptive"
+            elif k == "tp_clickfinger":
+                v = "clickfinger" if v else "button_areas"
+            elif k == "cursor_inactive_timeout":
+                v = int(v) * 1000
+            elif k == "xwayland_enabled":
+                v = "enable" if v else "disable"
+            elif k in ("follow_mouse", "sway_ws_back_and_forth", "sway_show_marks"):
+                v = onoff(v, "yes", "no")
+            elif k == "cursor_hide_on_key_press":
+                v = "enable" if v else "disable"
+            elif isinstance(v, bool):
+                v = onoff(v)
+            lines.append(SWAY[k].format(v))
+        return "\n".join(lines) + "\n" + render_binds(comp, binds, ours)
+
+    if comp == "umbriel":
+        tables = {}
+        for k, v in opts.items():
+            table, leaf = UMBRIEL[k].rsplit(".", 1)
+            if k == "mouse_flat":
+                v = "flat" if v else "adaptive"
+            elif k == "follow_mouse":
+                v = "sloppy" if v else "off"
+            elif k == "cursor_inactive_timeout":
+                v = int(v) * 1000
+            tables.setdefault(table, []).append("%s = %s" % (leaf, json.dumps(v)))
+        return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_binds(comp, binds, ours)
+
+    # --- Niri KDL ---
+    state = opts
+    out = ["// " + note]
+    text = niri_text(main, ours)
+    cur = niri_current(main, ours)
+
+    layout = []
+    if "gaps_in" in state:
+        layout.append("gaps %d" % state["gaps_in"])
+    if "niri_center_focused_column" in state:
+        layout.append('center-focused-column "%s"' % state["niri_center_focused_column"])
+    if state.get("niri_always_center_single"):
+        layout.append("always-center-single-column")
+    if state.get("niri_empty_ws_above_first"):
+        layout.append("empty-workspace-above-first")
+    if "niri_default_column_display" in state:
+        layout.append('default-column-display "%s"' % state["niri_default_column_display"])
+    if "scrolling_column_width" in state:
+        layout.append("default-column-width { proportion %s; }" % state["scrolling_column_width"])
+
+    if any(k in state for k in ("border", "col_active_border", "col_inactive_border", "col_urgent_border")):
+        b_lines = []
+        bw = state.get("border", cur.get("border"))
+        if bw == 0:
+            b_lines.append("off")
+        else:
+            b_lines.append("on")
+            if bw is not None:
+                b_lines.append("width %d" % bw)
+            for k, prop in (("col_active_border", "active-color"), ("col_inactive_border", "inactive-color"), ("col_urgent_border", "urgent-color")):
+                cv = state.get(k, cur.get(k))
+                if cv:
+                    b_lines.append('%s "%s"' % (prop, cv))
+        layout.append("border {\n        %s\n    }" % "\n        ".join(b_lines))
+
+    if any(k in state for k in ("focus_ring", "focus_ring_width", "focus_ring_active_color", "focus_ring_inactive_color")):
+        fr_lines = []
+        fr_on = state.get("focus_ring", cur.get("focus_ring", True))
+        if not fr_on:
+            fr_lines.append("off")
+        else:
+            fr_lines.append("on")
+            fw = state.get("focus_ring_width", cur.get("focus_ring_width"))
+            if fw is not None:
+                fr_lines.append("width %d" % fw)
+            for k, prop in (("focus_ring_active_color", "active-color"), ("focus_ring_inactive_color", "inactive-color")):
+                cv = state.get(k, cur.get(k))
+                if cv:
+                    fr_lines.append('%s "%s"' % (prop, cv))
+        layout.append("focus-ring {\n        %s\n    }" % "\n        ".join(fr_lines))
+
+    if any(k in state for k in ("shadows", "shadow_range", "shadow_spread", "shadow_offset_x", "shadow_offset_y", "shadow_color", "shadow_draw_behind")):
+        s_lines = []
+        sh_on = state.get("shadows", cur.get("shadows", True))
+        s_lines.append("on" if sh_on else "off")
+        if sh_on:
+            for k, prop in (("shadow_range", "softness"), ("shadow_spread", "spread")):
+                sv = state.get(k, cur.get(k))
+                if sv is not None:
+                    s_lines.append("%s %d" % (prop, sv))
+            ox = state.get("shadow_offset_x", cur.get("shadow_offset_x"))
+            oy = state.get("shadow_offset_y", cur.get("shadow_offset_y"))
+            if ox is not None or oy is not None:
+                s_lines.append("offset x=%d y=%d" % (ox or 0, oy or 0))
+            sc = state.get("shadow_color", cur.get("shadow_color"))
+            if sc:
+                s_lines.append('color "%s"' % sc)
+            if state.get("shadow_draw_behind", cur.get("shadow_draw_behind")):
+                s_lines.append("draw-behind-window true")
+        layout.append("shadow {\n        %s\n    }" % "\n        ".join(s_lines))
+
+    if any(k.startswith("niri_strut_") for k in state):
+        st_lines = []
+        for side in ("top", "bottom", "left", "right"):
+            sv = state.get("niri_strut_" + side, cur.get("niri_strut_" + side))
+            if sv is not None:
+                st_lines.append("%s %d" % (side, sv))
+        if st_lines:
+            layout.append("struts {\n        %s\n    }" % "\n        ".join(st_lines))
+
+    if any(k.startswith("niri_tab_") for k in state):
+        t_lines = []
+        t_on = state.get("niri_tab_indicator", cur.get("niri_tab_indicator", True))
+        if not t_on:
+            t_lines.append("off")
+        else:
+            if state.get("niri_tab_hide_single", cur.get("niri_tab_hide_single")):
+                t_lines.append("hide-when-single-tab")
+            if state.get("niri_tab_place_within", cur.get("niri_tab_place_within")):
+                t_lines.append("place-within-column")
+            pos = state.get("niri_tab_position", cur.get("niri_tab_position"))
+            if pos:
+                t_lines.append('position "%s"' % pos)
+            for k, prop in (("niri_tab_width", "width"), ("niri_tab_gap", "gap"),
+                            ("niri_tab_gaps_between", "gaps-between-tabs"), ("niri_tab_corner_radius", "corner-radius")):
+                tv = state.get(k, cur.get(k))
+                if tv is not None:
+                    t_lines.append("%s %d" % (prop, tv))
+        layout.append("tab-indicator {\n        %s\n    }" % "\n        ".join(t_lines))
+
+    if layout:
+        out.append("layout {\n    " + "\n    ".join(layout) + "\n}")
+
+    if "radius" in state:
+        out.append("window-rule {\n    geometry-corner-radius %d\n    clip-to-geometry true\n}" % state["radius"])
+    for key, focused in (("active_opacity", "true"), ("inactive_opacity", "false")):
+        if key in state:
+            out.append("window-rule {\n    match is-focused=%s\n    opacity %s\n}" % (focused, state[key]))
+
+    if "animations" in state or "niri_anim_slowdown" in state:
+        a_lines = []
+        if "animations" in state:
+            a_lines.append(onoff(state["animations"], "on", "off"))
+        if "niri_anim_slowdown" in state:
+            a_lines.append("slowdown %s" % state["niri_anim_slowdown"])
+        out.append("animations {\n    " + "\n    ".join(a_lines) + "\n}")
+
+    if "niri_overview_zoom" in state or "niri_overview_backdrop" in state:
+        o_lines = []
+        if "niri_overview_zoom" in state:
+            o_lines.append("zoom %s" % state["niri_overview_zoom"])
+        if "niri_overview_backdrop" in state:
+            o_lines.append('backdrop-color "%s"' % state["niri_overview_backdrop"])
+        out.append("overview {\n    " + "\n    ".join(o_lines) + "\n}")
+
+    if state.get("niri_hotkey_overlay_skip"):
+        out.append("hotkey-overlay {\n    skip-at-startup\n}")
+
+    if state.get("niri_prefer_no_csd"):
+        out.append("prefer-no-csd")
+
+    if any(k in state for k in ("cursor_theme", "cursor_size", "cursor_inactive_timeout", "cursor_hide_on_key_press")):
+        c_lines = []
+        ct = state.get("cursor_theme", cur.get("cursor_theme"))
+        if ct:
+            c_lines.append('xcursor-theme "%s"' % ct)
+        cs = state.get("cursor_size", cur.get("cursor_size"))
+        if cs is not None:
+            c_lines.append("xcursor-size %d" % cs)
+        if state.get("cursor_hide_on_key_press", cur.get("cursor_hide_on_key_press")):
+            c_lines.append("hide-when-typing")
+        cit = state.get("cursor_inactive_timeout", cur.get("cursor_inactive_timeout"))
+        if cit:
+            c_lines.append("hide-after-inactive-ms %d" % (int(cit) * 1000))
+        if c_lines:
+            out.append("cursor {\n    " + "\n    ".join(c_lines) + "\n}")
+
+    inputs = []
+    input_top = []
+    if state.get("follow_mouse"):
+        input_top.append("focus-follows-mouse")
+    if state.get("warp_mouse_to_focus"):
+        input_top.append("warp-mouse-to-focus")
+    if state.get("niri_disable_power_key"):
+        input_top.append("disable-power-key-handling")
+
+    def keep(body, names):
+        return [l.strip() for l in (body or "").splitlines() if l.strip() and l.split()[0].rstrip(";") not in names]
+
+    if any(k.startswith(("kb_", "repeat_")) or k in ("numlock_by_default", "niri_track_layout") for k in state):
+        kb = block(text, "keyboard") or ""
+        xkb = block(kb, "xkb")
+        rest = keep(kb.replace("xkb {%s}" % xkb, "") if xkb is not None else kb,
+                    ("repeat-rate", "repeat-delay", "numlock", "track-layout"))
+        xlines = keep(xkb, ("layout", "variant", "model", "options", "rules"))
+        for key, name in (("kb_layout", "layout"), ("kb_variant", "variant"), ("kb_model", "model"),
+                          ("kb_options", "options"), ("kb_rules", "rules")):
+            v = state.get(key, cur.get(key))
+            if v:
+                xlines.append('%s "%s"' % (name, v))
+        for key, name in (("repeat_rate", "repeat-rate"), ("repeat_delay", "repeat-delay")):
+            v = state.get(key, cur.get(key))
+            if v is not None:
+                rest.append("%s %d" % (name, v))
+        if state.get("numlock_by_default", cur.get("numlock_by_default")):
+            rest.append("numlock")
+        tl = state.get("niri_track_layout", cur.get("niri_track_layout"))
+        if tl:
+            rest.append('track-layout "%s"' % tl)
+        if xlines:
+            rest.append("xkb {\n            %s\n        }" % "\n            ".join(xlines))
+        inputs.append(("keyboard", rest))
+
+    tp_map = {
+        "tp_disable": "off", "tp_tap": "tap", "tp_tap_and_drag": "drag", "tp_drag_lock": "drag-lock",
+        "tp_natural": "natural-scroll", "tp_dwt": "dwt", "tp_dwtp": "dwtp", "tp_scroll_factor": "scroll-factor",
+        "tp_clickfinger": "click-method", "tp_middle_emulation": "middle-emulation",
+        "tp_tap_button_map": "tap-button-map", "tp_left_handed": "left-handed",
+        "tp_disabled_on_ext_mouse": "disabled-on-external-mouse",
+        "tp_accel_speed": "accel-speed", "tp_flat": "accel-profile",
+    }
+    if any(k in state for k in tp_map):
+        lines = keep(block(text, "touchpad"), tuple(tp_map.values()))
+        for key, name in tp_map.items():
+            v = state.get(key, cur.get(key))
+            if v is None:
+                continue
+            if key in ("tp_scroll_factor", "tp_accel_speed"):
+                lines.append("%s %s" % (name, v))
+            elif key == "tp_flat":
+                lines.append('%s "%s"' % (name, "flat" if v else "adaptive"))
+            elif key == "tp_clickfinger":
+                lines.append('%s "%s"' % (name, "clickfinger" if v else "button-areas"))
+            elif key == "tp_tap_button_map":
+                lines.append('%s "%s"' % (name, v))
+            elif key == "tp_tap_and_drag":
+                if not v:
+                    lines.append("drag false")
+            elif v:
+                lines.append(name)
+        inputs.append(("touchpad", lines))
+
+    ms_map = {
+        "mouse_natural": "natural-scroll", "mouse_speed": "accel-speed", "mouse_flat": "accel-profile",
+        "mouse_left_handed": "left-handed", "mouse_middle_emulation": "middle-emulation",
+        "scroll_factor": "scroll-factor", "scroll_button": "scroll-button", "scroll_button_lock": "scroll-button-lock",
+    }
+    if any(k in state for k in ms_map):
+        lines = keep(block(text, "mouse"), tuple(ms_map.values()))
+        for key, name in ms_map.items():
+            v = state.get(key, cur.get(key))
+            if v is None:
+                continue
+            if key in ("mouse_speed", "scroll_factor"):
+                lines.append("%s %s" % (name, v))
+            elif key == "scroll_button":
+                if v:
+                    lines.append("%s %d" % (name, v))
+            elif key == "mouse_flat":
+                lines.append('%s "%s"' % (name, "flat" if v else "adaptive"))
+            elif v:
+                lines.append(name)
+        inputs.append(("mouse", lines))
+
+    if inputs or input_top:
+        body = "".join("    %s\n" % l for l in input_top)
+        body += "".join("    %s {\n%s    }\n" % (s, "".join("        %s\n" % l for l in ls)) for s, ls in inputs)
+        out.append("input {\n" + body + "}")
+    if binds:
+        out.append(render_binds(comp, binds, ours).rstrip("\n"))
+    return "\n".join(out) + "\n"
+
+
+def with_include(comp, text, ours):
+    if ours.name in text or (comp == "hyprland" and ours.suffix == ".lua" and '"%s"' % ours.stem in text):
+        return text
+    if comp == "umbriel":
+        m = re.search(r"(?ms)^\[include\][^\[]*?^\s*files\s*=\s*\[(.*?)\]", text)
+        if not m:
+            if re.search(r"(?m)^\[include", text):
+                raise RuntimeError('add "%s" to include.files in config.toml' % ours.name)
+            return text.rstrip() + '\n\n[include]\nfiles = ["%s"]\n' % ours.name
+        body = m.group(1).rstrip().rstrip(",")
+        body = (body + "," if body.strip() else "") + '\n  "%s",\n' % ours.name
+        return text[:m.start(1)] + body + text[m.end(1):]
+    line = {
+        "hyprland": 'require("%s")' % ours.stem if ours.suffix == ".lua" else "source = %s" % ours,
+        "niri": 'include "%s"' % ours.name,
+        "sway": "include %s" % ours,
+        "mango": "source=./%s" % ours.name,
+    }[comp]
+    return text.rstrip("\n") + "\n" + line + "\n"
+
+
+def run(argv):
+    if not shutil.which(argv[0]):
+        return None
+    return subprocess.run(argv, capture_output=True, text=True, timeout=10)
+
+
+def verify(comp, main, state):
+    """Returns an error message, or None when the compositor accepts the config."""
+    if comp == "hyprland":
+        run(["hyprctl", "reload"])
+        r = run(["hyprctl", "configerrors"])
+        text = (r.stdout.strip() if r and r.returncode == 0 else "")
+        return text if NAME.replace("-", "_") in text else None
+    check = {
+        "niri": ["niri", "validate", "-c", str(main)],
+        "sway": ["sway", "-C", "-c", str(main)],
+        "umbriel": ["umbriel", "config", "validate", "-c", str(main)],
+    }.get(comp)
+    if check:
+        r = run(check)
+        if r and r.returncode:
+            return (r.stderr or r.stdout).strip()[-300:]
+    if comp == "sway":
+        run(["swaymsg", "reload"])
+        for k, axis in (("gaps_in", "inner"), ("gaps_out", "outer")):
+            if k in state:
+                run(["swaymsg", "gaps %s all set %d" % (axis, state[k])])
+    if comp == "mango":
+        r = run(["mmsg", "dispatch", "reload_config"])
+        if r and r.returncode:
+            run(["mmsg", "-d", "reload_config"])
+    return None
+
+
+def put(path, text):
+    """Atomic write that keeps a symlinked config a symlink."""
+    real = path.resolve()
+    tmp = real.with_name(real.name + ".tmp")
+    tmp.write_text(text)
+    if real.exists():
+        shutil.copymode(real, tmp)
+    os.replace(tmp, real)
+
+
+def supported_for(comp, hypr_desc=None):
+    if comp == "hyprland" and hypr_desc:
+        return [k for k, opt in HYPR.items() if opt in hypr_desc]
+    return list(SUPPORTED[comp])
+
+
+def apply(comp, changes, hypr_desc=None):
+    main, ours = paths(comp)
+    if not main.exists():
+        raise RuntimeError("config not found: %s" % main)
+    allowed = set(supported_for(comp, hypr_desc))
+    state_file = ours.parent / (NAME + "-state.json")
+    state = json.loads(read(state_file) or "{}")
+    for key, value in changes.items():
+        if key == "*":
+            state = {}
+        elif key == "__binds":
+            cleaned = clean_binds(comp, value)
+            if cleaned:
+                state["__binds"] = cleaned
+            else:
+                state.pop("__binds", None)
+        elif key not in allowed:
+            raise ValueError("not supported here: " + key)
+        elif value is None:
+            state.pop(key, None)
+        else:
+            state[key] = clean(key, value)
+    old = {p: (p.read_text() if p.exists() else None) for p in (main, ours, state_file)}
+    backup = main.with_name(main.name + ".before-compositor-plugin")
+    try:
+        if not backup.exists():
+            shutil.copy2(main, backup)
+        put(ours, render(comp, state, main, ours))
+        linked = with_include(comp, old[main], ours)
+        if linked != old[main]:
+            put(main, linked)
+        put(state_file, json.dumps(state))
+        error = verify(comp, main, state)
+        if error:
+            raise RuntimeError(error)
+    except Exception:
+        for p, text in old.items():
+            if text is None:
+                p.unlink(missing_ok=True)
+            elif read(p) != text:
+                put(p, text)
+        verify(comp, main, {})
+        raise
+
+
+def main(argv):
+    command, comp = argv[0], argv[1]
+    try:
+        if comp not in SUPPORTED:
+            raise RuntimeError("unsupported compositor: " + comp)
+        hypr_desc = hypr_descriptions() if comp == "hyprland" else None
+        error = None
+        if command == "set":
+            try:
+                apply(comp, json.loads(argv[2]), hypr_desc=hypr_desc)
+                if comp == "hyprland":
+                    hypr_desc = hypr_descriptions()
+            except Exception as e:
+                error = str(e)
+        conf, ours = paths(comp)
+        state = json.loads(read(ours.parent / (NAME + "-state.json")) or "{}")
+        saved_binds = state.get("__binds", [])
+        opt_state = {k: v for k, v in state.items() if k != "__binds"}
+        base_values = current(comp, conf, ours, hypr_desc=hypr_desc)
+        values = dict(base_values)
+        values.update(opt_state)
+        print(json.dumps({
+            "supported": supported_for(comp, hypr_desc),
+            "values": values,
+            "base_values": base_values,
+            "changed": sorted(opt_state),
+            "binds": saved_binds,
+            "bind_actions": BIND_ACTIONS[comp],
+            "existing_binds": existing_binds(comp, conf, ours),
+            "error": error,
+            "file": str(ours),
+        }))
+    except Exception as e:
+        print(json.dumps({"error": str(e), "supported": [], "values": {}, "base_values": {}, "changed": [], "binds": [], "bind_actions": [], "existing_binds": []}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
