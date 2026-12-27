@@ -3,8 +3,8 @@ import QtQuick.Layouts
 import qs.sdk
 import qs.reusables
 
-// Interactive keybindings editor + active config binds viewer built from SDK controls
-Column {
+// Virtualized keybindings tab: editor + custom binds header, active config binds virtualized in ListView
+ListView {
     id: pane
 
     property var plugin: null
@@ -20,7 +20,7 @@ Column {
     readonly property var theme: plugin ? plugin.theme : null
     readonly property color accent: theme ? theme.mauve : "transparent"
     readonly property color pendingColor: theme ? theme.peach : "transparent"
-    readonly property bool hasInputFocus: keyInput.hasFocus || cmdInput.hasFocus
+    property bool hasInputFocus: false
 
     property var editMods: ["SUPER"]
     property string editKey: ""
@@ -33,13 +33,26 @@ Column {
     property bool recording: false
     property string formError: ""
 
-    spacing: s(10)
+    spacing: s(6)
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    cacheBuffer: s(180)
 
     readonly property var allMods: ["SUPER", "CTRL", "ALT", "SHIFT"]
     readonly property bool needsCmd: editAction === "exec"
     readonly property bool needsWs: editAction === "ws_switch" || editAction === "ws_move"
     readonly property var actionLabels: bindActions.map(a => tr("bact_" + a))
     readonly property int actionIndex: Math.max(0, bindActions.indexOf(editAction))
+
+    readonly property var filteredExisting: {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return existingBinds;
+        return existingBinds.filter(b => {
+            const combo = String(b.combo || "").toLowerCase();
+            const info = (b.detail ? (b.action + " " + b.detail) : String(b.action || "")).toLowerCase();
+            return combo.indexOf(q) >= 0 || info.indexOf(q) >= 0;
+        });
+    }
 
     readonly property string currentComboNorm: {
         const k = editKey.trim();
@@ -89,6 +102,7 @@ Column {
         editIndex = idx;
         recording = false;
         formError = "";
+        pane.positionViewAtBeginning();
     }
 
     function saveForm() {
@@ -105,8 +119,7 @@ Column {
                 return;
             }
         } else if (needsWs) {
-            const ws = Math.max(1, Math.min(20, Math.round(editWs)));
-            argVal = String(ws);
+            argVal = String(Math.max(1, Math.min(20, Math.round(editWs))));
         }
         formError = "";
         const entry = {
@@ -138,7 +151,6 @@ Column {
         return parts.join(" + ");
     }
 
-    // Maps physical QWERTY + Cyrillic (ЙЦУКЕН) keys to XKB key names
     readonly property var cyrillicToKey: ({
         "й": "Q", "ц": "W", "у": "E", "к": "R", "е": "T", "н": "Y", "г": "U", "ш": "I", "щ": "O", "з": "P",
         "х": "bracketleft", "ъ": "bracketright", "ё": "grave",
@@ -189,10 +201,8 @@ Column {
         if (k >= Qt.Key_F1 && k <= Qt.Key_F12) return "F" + (k - Qt.Key_F1 + 1);
         if (k >= Qt.Key_A && k <= Qt.Key_Z) return String.fromCharCode(65 + (k - Qt.Key_A));
         if (k >= Qt.Key_0 && k <= Qt.Key_9) return String.fromCharCode(48 + (k - Qt.Key_0));
-        // Support Cyrillic (and other shifted/layout chars) via character map
         const ch = (event.text || "").toLowerCase();
         if (ch && cyrillicToKey[ch]) return cyrillicToKey[ch];
-        // Direct Qt Cyrillic keysym fallback (0x0410..0x044f)
         if (k >= 0x0410 && k <= 0x044f) {
             const c = String.fromCharCode(k).toLowerCase();
             if (cyrillicToKey[c]) return cyrillicToKey[c];
@@ -227,338 +237,336 @@ Column {
         }
     }
 
-    // ---- Editor Card (surface0 on popup base, controls inside are surface1) ----
-    Rectangle {
+    header: Column {
         width: pane.width
-        height: editorCol.implicitHeight + pane.s(28)
-        radius: pane.theme ? pane.theme.borderRadius : pane.s(12)
-        color: pane.theme ? pane.theme.surface0 : "transparent"
+        spacing: pane.s(10)
+        bottomPadding: pane.s(6)
 
-        Column {
-            id: editorCol
-            x: pane.s(14)
-            y: pane.s(14)
-            width: parent.width - pane.s(28)
-            spacing: pane.s(10)
+        // ---- Editor Card ----
+        Rectangle {
+            width: parent.width
+            height: editorCol.implicitHeight + pane.s(28)
+            radius: pane.theme ? pane.theme.borderRadius : pane.s(12)
+            color: pane.theme ? pane.theme.surface0 : "transparent"
 
-            PluginText {
-                text: pane.tr(pane.editIndex >= 0 ? "bind_edit_title" : "bind_add_title")
-                color: pane.theme ? pane.theme.subtext0 : "transparent"
-                font.pixelSize: pane.s(12)
-                font.bold: true
-            }
+            Column {
+                id: editorCol
+                x: pane.s(14)
+                y: pane.s(14)
+                width: parent.width - pane.s(28)
+                spacing: pane.s(10)
 
-            // Modifiers + Key input + Record button
-            Flow {
-                width: parent.width
-                spacing: pane.s(6)
+                PluginText {
+                    text: pane.tr(pane.editIndex >= 0 ? "bind_edit_title" : "bind_add_title")
+                    color: pane.theme ? pane.theme.subtext0 : "transparent"
+                    font.pixelSize: pane.s(12)
+                    font.bold: true
+                }
 
-                Repeater {
-                    model: pane.allMods
+                Flow {
+                    width: parent.width
+                    spacing: pane.s(6)
+
+                    Repeater {
+                        model: pane.allMods
+                        PluginButton {
+                            required property string modelData
+                            readonly property bool active: pane.editMods.indexOf(modelData) >= 0
+                            text: modelData
+                            implicitHeight: Math.round(pane.s(32))
+                            horizontalPadding: Math.round(pane.s(12))
+                            accentColor: active ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                            textColor: active
+                                ? (pane.theme ? pane.theme.crust : "transparent")
+                                : (pane.theme ? pane.theme.text : "transparent")
+                            onClicked: pane.toggleMod(modelData)
+                        }
+                    }
+
+                    PluginInput {
+                        id: keyInput
+                        plugin: pane.plugin
+                        implicitWidth: Math.round(pane.s(136))
+                        placeholderText: pane.tr("bind_key_placeholder")
+                        baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                        borderColor: "transparent"
+                        validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_:\-]{0,40}/ }
+                        Binding on text {
+                            when: !keyInput.hasFocus
+                            value: pane.editKey
+                        }
+                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus
+                        onTextEdited: t => { pane.editKey = t; pane.formError = ""; }
+                    }
+
                     PluginButton {
-                        required property string modelData
-                        readonly property bool active: pane.editMods.indexOf(modelData) >= 0
-                        text: modelData
+                        text: pane.tr(pane.recording ? "bind_recording" : "bind_record")
+                        icon: "󰌌"
                         implicitHeight: Math.round(pane.s(32))
-                        horizontalPadding: Math.round(pane.s(12))
-                        accentColor: active ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
-                        textColor: active
+                        accentColor: pane.recording ? pane.pendingColor : (pane.theme ? pane.theme.surface1 : "transparent")
+                        textColor: pane.recording
                             ? (pane.theme ? pane.theme.crust : "transparent")
                             : (pane.theme ? pane.theme.text : "transparent")
-                        onClicked: pane.toggleMod(modelData)
-                    }
-                }
-
-                PluginInput {
-                    id: keyInput
-                    plugin: pane.plugin
-                    implicitWidth: Math.round(pane.s(136))
-                    placeholderText: pane.tr("bind_key_placeholder")
-                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
-                    borderColor: "transparent"
-                    validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_:\-]{0,40}/ }
-                    Binding on text {
-                        when: !keyInput.hasFocus
-                        value: pane.editKey
-                    }
-                    onTextEdited: t => { pane.editKey = t; pane.formError = ""; }
-                }
-
-                PluginButton {
-                    text: pane.tr(pane.recording ? "bind_recording" : "bind_record")
-                    icon: "󰌌"
-                    implicitHeight: Math.round(pane.s(32))
-                    accentColor: pane.recording ? pane.pendingColor : (pane.theme ? pane.theme.surface1 : "transparent")
-                    textColor: pane.recording
-                        ? (pane.theme ? pane.theme.crust : "transparent")
-                        : (pane.theme ? pane.theme.text : "transparent")
-                    onClicked: {
-                        pane.recording = !pane.recording;
-                        if (pane.recording) keyCatcher.forceActiveFocus();
-                    }
-                }
-            }
-
-            // Action selector + argument
-            RowLayout {
-                width: parent.width
-                spacing: pane.s(8)
-
-                PluginDropdown {
-                    plugin: pane.plugin
-                    Layout.preferredWidth: Math.round(pane.s(200))
-                    options: pane.actionLabels
-                    currentIndex: pane.actionIndex
-                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
-                    hoverColor: pane.theme ? pane.theme.surface2 : "transparent"
-                    dropdownColor: pane.theme ? pane.theme.surface0 : "transparent"
-                    borderColor: "transparent"
-                    onSelected: idx => {
-                        if (idx >= 0 && idx < pane.bindActions.length) {
-                            pane.editAction = pane.bindActions[idx];
-                            pane.formError = "";
+                        onClicked: {
+                            pane.recording = !pane.recording;
+                            if (pane.recording) keyCatcher.forceActiveFocus();
                         }
                     }
                 }
 
-                PluginInput {
-                    id: cmdInput
-                    visible: pane.needsCmd
-                    Layout.fillWidth: true
-                    plugin: pane.plugin
-                    placeholderText: pane.tr("bind_cmd_placeholder")
-                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
-                    borderColor: "transparent"
-                    showClearButton: true
-                    Binding on text {
-                        when: !cmdInput.hasFocus
-                        value: pane.editArg
+                RowLayout {
+                    width: parent.width
+                    spacing: pane.s(8)
+
+                    PluginDropdown {
+                        plugin: pane.plugin
+                        Layout.preferredWidth: Math.round(pane.s(200))
+                        options: pane.actionLabels
+                        currentIndex: pane.actionIndex
+                        baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                        hoverColor: pane.theme ? pane.theme.surface2 : "transparent"
+                        dropdownColor: pane.theme ? pane.theme.surface0 : "transparent"
+                        borderColor: "transparent"
+                        onSelected: idx => {
+                            if (idx >= 0 && idx < pane.bindActions.length) {
+                                pane.editAction = pane.bindActions[idx];
+                                pane.formError = "";
+                            }
+                        }
                     }
-                    onTextEdited: t => { pane.editArg = t; pane.formError = ""; }
-                    onCleared: pane.editArg = ""
-                    onAccepted: pane.saveForm()
-                }
 
-                PluginNumber {
-                    visible: pane.needsWs
-                    plugin: pane.plugin
-                    from: 1
-                    to: 20
-                    stepSize: 1
-                    value: pane.editWs
-                    onTriggered: pane.editWs = Math.round(value)
-                }
+                    PluginInput {
+                        id: cmdInput
+                        visible: pane.needsCmd
+                        Layout.fillWidth: true
+                        plugin: pane.plugin
+                        placeholderText: pane.tr("bind_cmd_placeholder")
+                        baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                        borderColor: "transparent"
+                        showClearButton: true
+                        Binding on text {
+                            when: !cmdInput.hasFocus
+                            value: pane.editArg
+                        }
+                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus
+                        onTextEdited: t => { pane.editArg = t; pane.formError = ""; }
+                        onCleared: pane.editArg = ""
+                        onAccepted: pane.saveForm()
+                    }
 
-                Item {
-                    visible: !pane.needsCmd
-                    Layout.fillWidth: true
-                }
-            }
+                    PluginNumber {
+                        visible: pane.needsWs
+                        plugin: pane.plugin
+                        from: 1
+                        to: 20
+                        stepSize: 1
+                        value: pane.editWs
+                        onTriggered: pane.editWs = Math.round(value)
+                    }
 
-            // Flags + Add/Update buttons
-            RowLayout {
-                width: parent.width
-                spacing: pane.s(6)
-
-                PluginButton {
-                    text: pane.tr("bind_flag_repeat")
-                    implicitHeight: Math.round(pane.s(30))
-                    accentColor: pane.editRepeat ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
-                    textColor: pane.editRepeat
-                        ? (pane.theme ? pane.theme.crust : "transparent")
-                        : (pane.theme ? pane.theme.text : "transparent")
-                    onClicked: pane.editRepeat = !pane.editRepeat
-                }
-
-                PluginButton {
-                    text: pane.tr("bind_flag_locked")
-                    implicitHeight: Math.round(pane.s(30))
-                    accentColor: pane.editLocked ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
-                    textColor: pane.editLocked
-                        ? (pane.theme ? pane.theme.crust : "transparent")
-                        : (pane.theme ? pane.theme.text : "transparent")
-                    onClicked: pane.editLocked = !pane.editLocked
-                }
-
-                Item { Layout.fillWidth: true }
-
-                PluginButton {
-                    visible: pane.editIndex >= 0
-                    text: pane.tr("discard")
-                    implicitHeight: Math.round(pane.s(32))
-                    accentColor: pane.theme ? pane.theme.surface1 : "transparent"
-                    textColor: pane.theme ? pane.theme.text : "transparent"
-                    onClicked: pane.resetForm()
-                }
-
-                PluginButton {
-                    text: pane.tr(pane.editIndex >= 0 ? "bind_save_btn" : "bind_add_btn")
-                    implicitHeight: Math.round(pane.s(32))
-                    accentColor: pane.accent
-                    textColor: pane.theme ? pane.theme.crust : "transparent"
-                    onClicked: pane.saveForm()
-                }
-            }
-
-            PluginText {
-                visible: pane.conflictsExisting && pane.formError.length === 0
-                textFormat: Text.PlainText
-                text: pane.tr("bind_replaces_existing")
-                color: pane.pendingColor
-                font.pixelSize: pane.s(11)
-            }
-
-            PluginText {
-                visible: pane.formError.length > 0
-                textFormat: Text.PlainText
-                text: pane.formError
-                color: pane.theme ? pane.theme.red : "transparent"
-                font.pixelSize: pane.s(11)
-            }
-        }
-    }
-
-    // ---- Custom Plugin Binds Heading (sentence case, subtext0) ----
-    Item {
-        width: pane.width
-        height: pane.s(26)
-        PluginText {
-            x: pane.s(4)
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: pane.s(4)
-            text: pane.tr("sec_plugin_binds") + " (" + pane.binds.length + ")"
-            color: pane.pending ? pane.pendingColor : (pane.theme ? pane.theme.subtext0 : "transparent")
-            font.pixelSize: pane.s(12)
-            font.bold: true
-        }
-    }
-
-    PluginText {
-        visible: pane.binds.length === 0
-        x: pane.s(6)
-        text: pane.tr("bind_empty")
-        color: pane.theme ? pane.theme.subtext0 : "transparent"
-        font.pixelSize: pane.s(12)
-    }
-
-    Repeater {
-        model: pane.binds
-        SettingsRow {
-            id: bindCard
-            required property var modelData
-            required property int index
-            readonly property string comboText: pane.formatCombo(modelData)
-            readonly property string detailText: pane.tr("bact_" + modelData.action) + (modelData.arg ? ": " + modelData.arg : "")
-            readonly property bool matchesSearch: {
-                const q = pane.searchQuery.trim().toLowerCase();
-                if (!q) return true;
-                return comboText.toLowerCase().indexOf(q) >= 0 || detailText.toLowerCase().indexOf(q) >= 0;
-            }
-
-            visible: matchesSearch
-            width: pane.width
-            searchable: false
-            stackBelowWidth: 0
-            title: detailText
-            baseColor: pane.theme ? (pane.editIndex === index ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
-            borderWidth: 0
-            borderColor: "transparent"
-            verticalPadding: pane.s(8)
-            horizontalPadding: pane.s(12)
-
-            titleBadge: Component {
-                Rectangle {
-                    implicitWidth: comboLbl.implicitWidth + pane.s(14)
-                    implicitHeight: pane.s(24)
-                    radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
-                    color: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
-                    PluginText {
-                        id: comboLbl
-                        anchors.centerIn: parent
-                        textFormat: Text.PlainText
-                        text: bindCard.comboText
-                        color: pane.accent
-                        font.pixelSize: pane.s(11)
-                        font.bold: true
+                    Item {
+                        visible: !pane.needsCmd
+                        Layout.fillWidth: true
                     }
                 }
-            }
 
-            PluginIconButton {
-                icon: "󰏫"
-                size: Math.round(pane.s(30))
-                iconFontSize: Math.round(pane.s(14))
-                accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
-                textColor: pane.theme ? pane.theme.text : "transparent"
-                onClicked: pane.startEdit(bindCard.index)
-            }
+                RowLayout {
+                    width: parent.width
+                    spacing: pane.s(6)
 
-            PluginIconButton {
-                icon: "󰅖"
-                size: Math.round(pane.s(30))
-                iconFontSize: Math.round(pane.s(14))
-                accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
-                textColor: pane.theme ? pane.theme.red : "transparent"
-                onClicked: pane.removeBind(bindCard.index)
-            }
-        }
-    }
+                    PluginButton {
+                        text: pane.tr("bind_flag_repeat")
+                        implicitHeight: Math.round(pane.s(30))
+                        accentColor: pane.editRepeat ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                        textColor: pane.editRepeat
+                            ? (pane.theme ? pane.theme.crust : "transparent")
+                            : (pane.theme ? pane.theme.text : "transparent")
+                        onClicked: pane.editRepeat = !pane.editRepeat
+                    }
 
-    // ---- Existing Active Config Binds (read-only reference) ----
-    Item {
-        visible: pane.existingBinds.length > 0
-        width: pane.width
-        height: pane.s(28)
-        PluginText {
-            x: pane.s(4)
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: pane.s(4)
-            text: pane.tr("sec_existing_binds") + " (" + pane.existingBinds.length + ")"
-            color: pane.theme ? pane.theme.subtext0 : "transparent"
-            font.pixelSize: pane.s(12)
-            font.bold: true
-        }
-    }
+                    PluginButton {
+                        text: pane.tr("bind_flag_locked")
+                        implicitHeight: Math.round(pane.s(30))
+                        accentColor: pane.editLocked ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                        textColor: pane.editLocked
+                            ? (pane.theme ? pane.theme.crust : "transparent")
+                            : (pane.theme ? pane.theme.text : "transparent")
+                        onClicked: pane.editLocked = !pane.editLocked
+                    }
 
-    Repeater {
-        model: pane.existingBinds
-        SettingsRow {
-            id: exCard
-            required property var modelData
-            readonly property string info: modelData.detail ? (modelData.action + " · " + modelData.detail) : modelData.action
-            readonly property bool matchesSearch: {
-                const q = pane.searchQuery.trim().toLowerCase();
-                if (!q) return true;
-                return (modelData.combo || "").toLowerCase().indexOf(q) >= 0 || info.toLowerCase().indexOf(q) >= 0;
-            }
+                    Item { Layout.fillWidth: true }
 
-            visible: matchesSearch
-            width: pane.width
-            searchable: false
-            stackBelowWidth: 0
-            title: exCard.info
-            titleColor: pane.theme ? pane.theme.subtext0 : "transparent"
-            titlePixelSize: 12
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
-            borderWidth: 0
-            borderColor: "transparent"
-            verticalPadding: pane.s(8)
-            horizontalPadding: pane.s(12)
+                    PluginButton {
+                        visible: pane.editIndex >= 0
+                        text: pane.tr("discard")
+                        implicitHeight: Math.round(pane.s(32))
+                        accentColor: pane.theme ? pane.theme.surface1 : "transparent"
+                        textColor: pane.theme ? pane.theme.text : "transparent"
+                        onClicked: pane.resetForm()
+                    }
 
-            Rectangle {
-                implicitWidth: exComboLbl.implicitWidth + pane.s(14)
-                implicitHeight: pane.s(24)
-                radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
-                color: pane.theme ? pane.theme.surface1 : "transparent"
+                    PluginButton {
+                        text: pane.tr(pane.editIndex >= 0 ? "bind_save_btn" : "bind_add_btn")
+                        implicitHeight: Math.round(pane.s(32))
+                        accentColor: pane.accent
+                        textColor: pane.theme ? pane.theme.crust : "transparent"
+                        onClicked: pane.saveForm()
+                    }
+                }
+
                 PluginText {
-                    id: exComboLbl
-                    anchors.centerIn: parent
+                    visible: pane.conflictsExisting && pane.formError.length === 0
                     textFormat: Text.PlainText
-                    text: exCard.modelData.combo || ""
-                    color: pane.theme ? pane.theme.text : "transparent"
+                    text: pane.tr("bind_replaces_existing")
+                    color: pane.pendingColor
                     font.pixelSize: pane.s(11)
                 }
+
+                PluginText {
+                    visible: pane.formError.length > 0
+                    textFormat: Text.PlainText
+                    text: pane.formError
+                    color: pane.theme ? pane.theme.red : "transparent"
+                    font.pixelSize: pane.s(11)
+                }
+            }
+        }
+
+        // ---- Plugin Binds Heading ----
+        Item {
+            width: parent.width
+            height: pane.s(26)
+            PluginText {
+                x: pane.s(4)
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: pane.s(4)
+                text: pane.tr("sec_plugin_binds") + " (" + pane.binds.length + ")"
+                color: pane.pending ? pane.pendingColor : (pane.theme ? pane.theme.subtext0 : "transparent")
+                font.pixelSize: pane.s(12)
+                font.bold: true
+            }
+        }
+
+        PluginText {
+            visible: pane.binds.length === 0
+            x: pane.s(6)
+            text: pane.tr("bind_empty")
+            color: pane.theme ? pane.theme.subtext0 : "transparent"
+            font.pixelSize: pane.s(12)
+        }
+
+        Repeater {
+            model: pane.binds
+            SettingsRow {
+                id: bindCard
+                required property var modelData
+                required property int index
+                readonly property string comboText: pane.formatCombo(modelData)
+                readonly property string detailText: pane.tr("bact_" + modelData.action) + (modelData.arg ? ": " + modelData.arg : "")
+                readonly property bool matchesSearch: {
+                    const q = pane.searchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return comboText.toLowerCase().indexOf(q) >= 0 || detailText.toLowerCase().indexOf(q) >= 0;
+                }
+
+                visible: matchesSearch
+                width: pane.width
+                searchable: false
+                stackBelowWidth: 0
+                title: detailText
+                baseColor: pane.theme ? (pane.editIndex === index ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+                hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+                borderWidth: 0
+                borderColor: "transparent"
+                verticalPadding: pane.s(8)
+                horizontalPadding: pane.s(12)
+
+                titleBadge: Component {
+                    Rectangle {
+                        implicitWidth: comboLbl.implicitWidth + pane.s(14)
+                        implicitHeight: pane.s(24)
+                        radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
+                        color: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                        PluginText {
+                            id: comboLbl
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: bindCard.comboText
+                            color: pane.accent
+                            font.pixelSize: pane.s(11)
+                            font.bold: true
+                        }
+                    }
+                }
+
+                PluginIconButton {
+                    icon: "󰏫"
+                    size: Math.round(pane.s(30))
+                    iconFontSize: Math.round(pane.s(14))
+                    accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                    textColor: pane.theme ? pane.theme.text : "transparent"
+                    onClicked: pane.startEdit(bindCard.index)
+                }
+
+                PluginIconButton {
+                    icon: "󰅖"
+                    size: Math.round(pane.s(30))
+                    iconFontSize: Math.round(pane.s(14))
+                    accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                    textColor: pane.theme ? pane.theme.red : "transparent"
+                    onClicked: pane.removeBind(bindCard.index)
+                }
+            }
+        }
+
+        // ---- Existing Active Binds Heading ----
+        Item {
+            visible: pane.filteredExisting.length > 0
+            width: parent.width
+            height: pane.s(28)
+            PluginText {
+                x: pane.s(4)
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: pane.s(4)
+                text: pane.tr("sec_existing_binds") + " (" + pane.filteredExisting.length + ")"
+                color: pane.theme ? pane.theme.subtext0 : "transparent"
+                font.pixelSize: pane.s(12)
+                font.bold: true
+            }
+        }
+    }
+
+    // Virtualized active config binds
+    model: filteredExisting
+    delegate: SettingsRow {
+        id: exCard
+        required property var modelData
+        readonly property string info: modelData.detail ? (modelData.action + " · " + modelData.detail) : modelData.action
+
+        width: pane.width
+        searchable: false
+        stackBelowWidth: 0
+        title: exCard.info
+        titleColor: pane.theme ? pane.theme.subtext0 : "transparent"
+        titlePixelSize: 12
+        baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+        borderWidth: 0
+        borderColor: "transparent"
+        verticalPadding: pane.s(8)
+        horizontalPadding: pane.s(12)
+
+        Rectangle {
+            implicitWidth: exComboLbl.implicitWidth + pane.s(14)
+            implicitHeight: pane.s(24)
+            radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
+            color: pane.theme ? pane.theme.surface1 : "transparent"
+            PluginText {
+                id: exComboLbl
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: exCard.modelData.combo || ""
+                color: pane.theme ? pane.theme.text : "transparent"
+                font.pixelSize: pane.s(11)
             }
         }
     }

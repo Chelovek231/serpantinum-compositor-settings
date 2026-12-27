@@ -961,8 +961,8 @@ Popup {
     }
 
     onPageChanged: {
-        flick.contentY = 0;
-        pageFadeAnim.restart();
+        settingsList.positionViewAtBeginning();
+        keybindsPane.positionViewAtBeginning();
     }
 
     Item {
@@ -1038,8 +1038,8 @@ Popup {
                         color: root.theme ? root.theme.mauve : "transparent"
                         visible: root.visiblePages.length > 0 && !root.isSearching
                         opacity: root.isSearching ? 0 : 1
-                        Behavior on y { NumberAnimation { duration: 320; easing.type: Easing.OutQuint } }
-                        Behavior on opacity { NumberAnimation { duration: 180 } }
+                        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        Behavior on opacity { NumberAnimation { duration: 140 } }
                     }
 
                     Repeater {
@@ -1165,70 +1165,52 @@ Popup {
                     onCleared: root.searchQuery = ""
                 }
 
-                // Settings list or Keybinds editor
-                Flickable {
-                    id: flick
+                // Virtualized settings ListView (only instantiates visible rows for instant tab switches)
+                ListView {
+                    id: settingsList
+                    visible: !root.onKeybindsPage
                     x: 0
                     y: searchBox.height + root.s(10)
                     width: parent.width
                     height: parent.height - y - footer.height - root.s(10)
-                    contentHeight: (root.onKeybindsPage ? keybindsPane.height : column.height) + root.s(6)
+                    spacing: root.s(7)
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-
-                    property real pageFade: 1
-                    opacity: pageFade
-                    NumberAnimation {
-                        id: pageFadeAnim
-                        target: flick
-                        property: "pageFade"
-                        from: 0.35
-                        to: 1.0
-                        duration: 240
-                        easing.type: Easing.OutCubic
-                    }
-
-                    Column {
-                        id: column
-                        visible: !root.onKeybindsPage
-                        width: flick.width
-                        spacing: root.s(7)
-                        Repeater {
-                            model: root.displayedRows
-                            SettingRow {
-                                required property var modelData
-                                required property int index
-                                width: column.width
-                                plugin: root.plugin
-                                spec: modelData
-                                order: index
-                                animateIn: !root.isSearching
-                                value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)
-                                changed: modelData.type === "header" ? false : root.isRowChanged(modelData.key)
-                                pending: modelData.type === "header" ? false : root.isRowPending(modelData.key)
-                                onEdited: v => root.stage(modelData.key, v)
-                                onCleared: root.clearRow(modelData.key)
-                            }
-                        }
-                    }
-
-                    KeybindsPane {
-                        id: keybindsPane
-                        visible: root.onKeybindsPage
-                        width: flick.width
+                    cacheBuffer: root.s(220)
+                    bottomMargin: root.s(6)
+                    model: root.displayedRows
+                    delegate: SettingRow {
+                        required property var modelData
+                        width: settingsList.width
                         plugin: root.plugin
-                        binds: root.effectiveBinds
-                        bindActions: root.bindActions
-                        existingBinds: root.existingBinds
-                        searchQuery: root.searchQuery
-                        pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")
-                        onBindsEdited: next => root.stageBinds(next)
+                        spec: modelData
+                        value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)
+                        changed: modelData.type === "header" ? false : root.isRowChanged(modelData.key)
+                        pending: modelData.type === "header" ? false : root.isRowPending(modelData.key)
+                        onEdited: v => root.stage(modelData.key, v)
+                        onCleared: root.clearRow(modelData.key)
                     }
                 }
 
+                KeybindsPane {
+                    id: keybindsPane
+                    visible: root.onKeybindsPage
+                    x: 0
+                    y: searchBox.height + root.s(10)
+                    width: parent.width
+                    height: parent.height - y - footer.height - root.s(10)
+                    plugin: root.plugin
+                    binds: root.effectiveBinds
+                    bindActions: root.bindActions
+                    existingBinds: root.existingBinds
+                    searchQuery: root.searchQuery
+                    pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")
+                    onBindsEdited: next => root.stageBinds(next)
+                }
+
                 PluginText {
-                    anchors.centerIn: flick
-                    width: flick.width - root.s(32)
+                    anchors.centerIn: settingsList
+                    width: settingsList.width - root.s(32)
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
@@ -1238,7 +1220,7 @@ Popup {
                 }
 
                 PluginText {
-                    anchors.centerIn: flick
+                    anchors.centerIn: settingsList
                     visible: root.loaded && root.visiblePages.length > 0 && root.isSearching && root.displayedRows.length === 0
                     text: root.tr("no_results")
                     color: root.theme ? root.theme.subtext0 : "transparent"

@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.sdk
 import qs.reusables
 
-// One setting row built from Serpantinum's SettingsRow and SDK controls
+// Lightweight setting row: loads ONLY the single SDK control needed for spec.type
 Item {
     id: row
 
@@ -12,8 +12,6 @@ Item {
     property var value: undefined
     property bool changed: false
     property bool pending: false
-    property bool animateIn: true
-    property int order: 0
     signal edited(var value)
     signal cleared()
 
@@ -25,6 +23,9 @@ Item {
     readonly property color accent: theme ? theme.mauve : "transparent"
     readonly property color pendingColor: theme ? theme.peach : "transparent"
     readonly property bool showDot: !isHeader && (changed || pending)
+
+    property bool sliderDragging: false
+    property real sliderDragVal: 0
 
     readonly property var optionValues: {
         if (!spec || spec.type !== "select" || !spec.options) return [];
@@ -58,104 +59,143 @@ Item {
         return (spec && spec.unit) ? (sVal + " " + spec.unit) : sVal;
     }
 
-    implicitHeight: isHeader ? s(28) : settingsRow.implicitHeight
-
-    opacity: animateIn ? 0 : 1
-    transform: Translate { id: shift; y: row.animateIn ? row.s(10) : 0 }
-    SequentialAnimation {
-        running: row.animateIn
-        PauseAnimation { duration: Math.min(row.order, 10) * 20 }
-        ParallelAnimation {
-            NumberAnimation { target: row; property: "opacity"; to: 1; duration: 240; easing.type: Easing.OutCubic }
-            NumberAnimation { target: shift; property: "y"; to: 0; duration: 340; easing.type: Easing.OutExpo }
-        }
-    }
+    implicitHeight: isHeader ? s(28) : (rowLoader.item ? rowLoader.item.implicitHeight : s(52))
 
     // ---- Section heading (sentence case, subtext0) ----
-    Item {
+    PluginText {
         visible: row.isHeader
-        anchors.fill: parent
+        x: row.s(4)
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: row.s(4)
+        text: row.spec ? row.tr(row.spec.key) : ""
+        color: row.theme ? row.theme.subtext0 : "transparent"
+        font.pixelSize: row.s(12)
+        font.bold: true
+    }
 
-        PluginText {
-            x: row.s(4)
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: row.s(4)
-            text: row.spec ? row.tr(row.spec.key) : ""
-            color: row.theme ? row.theme.subtext0 : "transparent"
-            font.pixelSize: row.s(12)
-            font.bold: true
+    // ---- Only instantiate SettingsRow for actual settings (not headers) ----
+    Loader {
+        id: rowLoader
+        active: !row.isHeader && row.spec !== null
+        width: row.width
+        sourceComponent: settingsRowComp
+    }
+
+    Component {
+        id: settingsRowComp
+
+        SettingsRow {
+            id: settingsRow
+            width: row.width
+            searchable: false
+            stackBelowWidth: 0
+            title: row.spec ? row.tr(row.spec.key) : ""
+            baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
+            hoverColor: row.theme ? row.theme.surface1 : "transparent"
+            borderWidth: 0
+            borderColor: "transparent"
+            verticalPadding: row.s(10)
+            horizontalPadding: row.s(14)
+            bottomSpacing: row.s(8)
+
+            titleBadge: row.showDot ? dotComp : null
+
+            Loader {
+                id: rightControl
+                sourceComponent: {
+                    if (!row.spec) return null;
+                    if (row.spec.type === "switch") return switchComp;
+                    if (row.spec.type === "slider") return sliderReadoutComp;
+                    if (row.spec.type === "select") return selectComp;
+                    if (row.spec.type === "color") return colorComp;
+                    if (row.spec.type === "text") return textComp;
+                    return null;
+                }
+            }
+
+            bottomContent: [
+                Loader {
+                    active: row.spec && row.spec.type === "slider"
+                    Layout.fillWidth: true
+                    sourceComponent: sliderComp
+                }
+            ]
         }
     }
 
-    // ---- Native Serpantinum SettingsRow ----
-    SettingsRow {
-        id: settingsRow
-        visible: !row.isHeader
-        width: row.width
-        searchable: false
-        stackBelowWidth: 0
-        title: row.spec ? row.tr(row.spec.key) : ""
-        baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
-        hoverColor: row.theme ? row.theme.surface1 : "transparent"
-        borderWidth: 0
-        borderColor: "transparent"
-        verticalPadding: row.s(10)
-        horizontalPadding: row.s(14)
-        bottomSpacing: row.s(8)
-
-        titleBadge: Component {
-            Item {
-                visible: row.showDot
-                implicitWidth: row.showDot ? row.s(16) : 0
-                implicitHeight: row.s(16)
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: row.s(7)
-                    height: width
-                    radius: width / 2
-                    color: row.pending ? row.pendingColor : row.accent
-                    scale: row.showDot ? 1 : 0
-                    Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
-                    Behavior on color { ColorAnimation { duration: 160 } }
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -row.s(4)
-                    enabled: row.showDot
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: row.cleared()
-                }
+    Component {
+        id: dotComp
+        Item {
+            implicitWidth: row.s(16)
+            implicitHeight: row.s(16)
+            Rectangle {
+                anchors.centerIn: parent
+                width: row.s(7)
+                height: width
+                radius: width / 2
+                color: row.pending ? row.pendingColor : row.accent
+                Behavior on color { ColorAnimation { duration: 160 } }
+            }
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -row.s(4)
+                cursorShape: Qt.PointingHandCursor
+                onClicked: row.cleared()
             }
         }
+    }
 
-        // ---- Switch ----
+    Component {
+        id: switchComp
         PluginSwitch {
-            id: swControl
-            visible: row.spec && row.spec.type === "switch"
             plugin: row.plugin
             checked: row.value === true
             opacity: row.known ? 1.0 : 0.55
             baseColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
             onToggled: val => row.edited(val)
         }
+    }
 
-        // ---- Slider readout (slider itself sits full-width in bottomContent) ----
+    Component {
+        id: sliderReadoutComp
         PluginText {
-            visible: row.spec && row.spec.type === "slider"
             textFormat: Text.PlainText
-            text: (row.known || sliderControl.isDragging)
-                ? row.formatSlider(sliderControl.isDragging ? sliderControl.dragPreview : Number(row.value))
+            text: (row.known || row.sliderDragging)
+                ? row.formatSlider(row.sliderDragging ? row.sliderDragVal : Number(row.value))
                 : row.tr("unknown")
             color: row.pending ? row.pendingColor : (row.theme ? row.theme.subtext0 : "transparent")
             font.pixelSize: row.s(12)
             font.bold: row.pending
         }
+    }
 
-        // ---- Dropdown select ----
+    Component {
+        id: sliderComp
+        PluginSlider {
+            id: sl
+            plugin: row.plugin
+            from: (row.spec && row.spec.min !== undefined) ? row.spec.min : 0
+            to: (row.spec && row.spec.max !== undefined) ? row.spec.max : 100
+            stepSize: (row.spec && row.spec.step) ? row.spec.step : 1
+            defaultValue: from
+            backgroundColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            valueFormatter: v => row.formatSlider(v)
+            Binding on value {
+                when: !sl.isDragging
+                value: row.known ? Number(row.value) : sl.from
+            }
+            onIsDraggingChanged: row.sliderDragging = isDragging
+            onDragPreviewChanged: if (isDragging) row.sliderDragVal = dragPreview
+            onMoved: val => {
+                if (!isDragging) row.edited(row.roundStep(val));
+            }
+            onDragFinished: row.edited(row.roundStep(sl.value))
+        }
+    }
+
+    Component {
+        id: selectComp
         PluginDropdown {
-            visible: row.spec && row.spec.type === "select"
             plugin: row.plugin
             implicitWidth: Math.round(row.s(190))
             options: row.optionLabels
@@ -170,12 +210,12 @@ Item {
                 }
             }
         }
+    }
 
-        // ---- Color swatch + PluginInput ----
+    Component {
+        id: colorComp
         Row {
-            visible: row.spec && row.spec.type === "color"
             spacing: row.s(8)
-
             Rectangle {
                 width: row.s(28)
                 height: row.s(28)
@@ -188,7 +228,6 @@ Item {
                     return row.theme ? row.theme.surface2 : "transparent";
                 }
             }
-
             PluginInput {
                 id: colorInput
                 plugin: row.plugin
@@ -211,11 +250,12 @@ Item {
                 }
             }
         }
+    }
 
-        // ---- Text field ----
+    Component {
+        id: textComp
         PluginInput {
             id: textInput
-            visible: row.spec && row.spec.type === "text"
             plugin: row.plugin
             implicitWidth: Math.round(row.s(220))
             baseColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
@@ -230,29 +270,5 @@ Item {
                 if (newText !== cur) row.edited(newText);
             }
         }
-
-        // ---- Slider in bottomContent ----
-        bottomContent: [
-            PluginSlider {
-                id: sliderControl
-                visible: row.spec && row.spec.type === "slider"
-                Layout.fillWidth: true
-                plugin: row.plugin
-                from: (row.spec && row.spec.min !== undefined) ? row.spec.min : 0
-                to: (row.spec && row.spec.max !== undefined) ? row.spec.max : 100
-                stepSize: (row.spec && row.spec.step) ? row.spec.step : 1
-                defaultValue: from
-                backgroundColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
-                valueFormatter: v => row.formatSlider(v)
-                Binding on value {
-                    when: !sliderControl.isDragging
-                    value: row.known ? Number(row.value) : sliderControl.from
-                }
-                onMoved: val => {
-                    if (!isDragging) row.edited(row.roundStep(val));
-                }
-                onDragFinished: row.edited(row.roundStep(sliderControl.value))
-            }
-        ]
     }
 }
