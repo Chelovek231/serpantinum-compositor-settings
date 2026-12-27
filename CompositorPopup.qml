@@ -893,11 +893,13 @@ Popup {
         sequence: "Tab"
         enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
         onActivated: root.stepPage(1)
+        onActivatedAmbiguously: root.stepPage(1)
     }
     Shortcut {
-        sequences: ["Backtab", "Shift+Tab", "Shift+Backtab"]
+        sequence: "Backtab"
         enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
         onActivated: root.stepPage(-1)
+        onActivatedAmbiguously: root.stepPage(-1)
     }
     Shortcut {
         sequence: "Ctrl+S"
