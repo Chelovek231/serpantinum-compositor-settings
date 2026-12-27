@@ -57,6 +57,19 @@ Popup {
     property real introContent: 0
     property var exitCallback: null
 
+    // ---- Smooth directional tab transition animation ----
+    property int prevPage: 0
+    property int pageDir: 1
+    property real tabOpacity: 1.0
+    property real tabSlide: 0.0
+
+    ParallelAnimation {
+        id: tabAnim
+        running: false
+        NumberAnimation { target: root; property: "tabOpacity"; from: 0.0; to: 1.0; duration: 200; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "tabSlide"; from: 1.0; to: 0.0; duration: 260; easing.type: Easing.OutExpo }
+    }
+
     function finishExit() {
         if (root.exitCallback) {
             const cb = root.exitCallback;
@@ -1005,12 +1018,16 @@ Popup {
 
     onShownChanged: {
         if (shown) {
+            tabAnim.stop();
+            tabOpacity = 1.0;
+            tabSlide = 0.0;
             root.forceActiveFocus();
             playIntro();
             if (!busy) call(null);
         } else {
             introAnim.stop();
             exitAnim.stop();
+            tabAnim.stop();
         }
     }
     onPluginChanged: if (shown && !busy) call(null)
@@ -1023,9 +1040,18 @@ Popup {
     }
 
     onPageChanged: {
+        const n = visiblePages.length;
+        if (n > 1 && prevPage === n - 1 && page === 0) pageDir = 1;
+        else if (n > 1 && prevPage === 0 && page === n - 1) pageDir = -1;
+        else pageDir = page >= prevPage ? 1 : -1;
+        prevPage = page;
+
         settingsList.positionViewAtBeginning();
         keybindsPane.positionViewAtBeginning();
         displayPane.positionViewAtBeginning();
+        if (root.shown && root.loaded) {
+            tabAnim.restart();
+        }
     }
 
     Item {
@@ -1101,7 +1127,7 @@ Popup {
                         color: root.theme ? root.theme.mauve : "transparent"
                         visible: root.visiblePages.length > 0 && !root.isSearching
                         opacity: root.isSearching ? 0 : 1
-                        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                         Behavior on opacity { NumberAnimation { duration: 140 } }
                     }
 
@@ -1228,80 +1254,90 @@ Popup {
                     onCleared: root.searchQuery = ""
                 }
 
-                // Virtualized settings ListView (only instantiates visible rows for instant tab switches)
-                ListView {
-                    id: settingsList
-                    visible: (!root.onKeybindsPage && !root.onDisplayPage) || root.isSearching
+                // Clipped tab viewport with smooth directional transition
+                Item {
+                    id: tabViewport
                     x: 0
                     y: searchBox.height + root.s(10)
                     width: parent.width
                     height: parent.height - y - footer.height - root.s(10)
-                    spacing: root.s(7)
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    cacheBuffer: root.s(220)
-                    bottomMargin: root.s(6)
-                    model: root.displayedRows
-                    delegate: SettingRow {
-                        required property var modelData
-                        width: settingsList.width
-                        plugin: root.plugin
-                        spec: modelData
-                        value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)
-                        changed: modelData.type === "header" ? false : root.isRowChanged(modelData.key)
-                        pending: modelData.type === "header" ? false : root.isRowPending(modelData.key)
-                        onEdited: v => root.stage(modelData.key, v)
-                        onCleared: root.clearRow(modelData.key)
+
+                    Item {
+                        id: tabStage
+                        anchors.fill: parent
+                        opacity: root.tabOpacity
+                        scale: 1.0 - (0.014 * root.tabSlide)
+                        transformOrigin: Item.Center
+                        transform: Translate { y: root.pageDir * root.s(16) * root.tabSlide }
+
+                        // Virtualized settings ListView (only instantiates visible rows for instant tab switches)
+                        ListView {
+                            id: settingsList
+                            visible: (!root.onKeybindsPage && !root.onDisplayPage) || root.isSearching
+                            anchors.fill: parent
+                            spacing: root.s(7)
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            cacheBuffer: root.s(220)
+                            bottomMargin: root.s(6)
+                            model: root.displayedRows
+                            delegate: SettingRow {
+                                required property var modelData
+                                width: settingsList.width
+                                plugin: root.plugin
+                                spec: modelData
+                                value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)
+                                changed: modelData.type === "header" ? false : root.isRowChanged(modelData.key)
+                                pending: modelData.type === "header" ? false : root.isRowPending(modelData.key)
+                                onEdited: v => root.stage(modelData.key, v)
+                                onCleared: root.clearRow(modelData.key)
+                            }
+                        }
+
+                        DisplayPane {
+                            id: displayPane
+                            visible: root.onDisplayPage && !root.isSearching
+                            anchors.fill: parent
+                            plugin: root.plugin
+                            monitors: root.monitors
+                            savedMonitors: root.savedMonitors
+                            draftMonitors: root.draftMonitors
+                            onMonitorEdited: (name, cfg) => root.stageMonitor(name, cfg)
+                            onMonitorCleared: name => root.clearMonitor(name)
+                        }
+
+                        KeybindsPane {
+                            id: keybindsPane
+                            visible: root.onKeybindsPage
+                            anchors.fill: parent
+                            plugin: root.plugin
+                            binds: root.effectiveBinds
+                            bindActions: root.bindActions
+                            existingBinds: root.existingBinds
+                            searchQuery: root.searchQuery
+                            pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")
+                            onBindsEdited: next => root.stageBinds(next)
+                        }
+
+                        PluginText {
+                            anchors.centerIn: parent
+                            width: parent.width - root.s(32)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            textFormat: Text.PlainText
+                            visible: root.loaded && root.visiblePages.length === 0
+                            text: root.error ? root.error : root.tr("nosupport")
+                            color: root.error && root.theme ? root.theme.red : (root.theme ? root.theme.subtext0 : "transparent")
+                        }
+
+                        PluginText {
+                            anchors.centerIn: parent
+                            visible: root.loaded && root.visiblePages.length > 0 && root.isSearching && root.displayedRows.length === 0
+                            text: root.tr("no_results")
+                            color: root.theme ? root.theme.subtext0 : "transparent"
+                        }
                     }
-                }
-
-                DisplayPane {
-                    id: displayPane
-                    visible: root.onDisplayPage && !root.isSearching
-                    x: 0
-                    y: searchBox.height + root.s(10)
-                    width: parent.width
-                    height: parent.height - y - footer.height - root.s(10)
-                    plugin: root.plugin
-                    monitors: root.monitors
-                    savedMonitors: root.savedMonitors
-                    draftMonitors: root.draftMonitors
-                    onMonitorEdited: (name, cfg) => root.stageMonitor(name, cfg)
-                    onMonitorCleared: name => root.clearMonitor(name)
-                }
-
-                KeybindsPane {
-                    id: keybindsPane
-                    visible: root.onKeybindsPage
-                    x: 0
-                    y: searchBox.height + root.s(10)
-                    width: parent.width
-                    height: parent.height - y - footer.height - root.s(10)
-                    plugin: root.plugin
-                    binds: root.effectiveBinds
-                    bindActions: root.bindActions
-                    existingBinds: root.existingBinds
-                    searchQuery: root.searchQuery
-                    pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")
-                    onBindsEdited: next => root.stageBinds(next)
-                }
-
-                PluginText {
-                    anchors.centerIn: settingsList
-                    width: settingsList.width - root.s(32)
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    textFormat: Text.PlainText
-                    visible: root.loaded && root.visiblePages.length === 0
-                    text: root.error ? root.error : root.tr("nosupport")
-                    color: root.error && root.theme ? root.theme.red : (root.theme ? root.theme.subtext0 : "transparent")
-                }
-
-                PluginText {
-                    anchors.centerIn: settingsList
-                    visible: root.loaded && root.visiblePages.length > 0 && root.isSearching && root.displayedRows.length === 0
-                    text: root.tr("no_results")
-                    color: root.theme ? root.theme.subtext0 : "transparent"
                 }
 
                 // ---- Bottom Action Bar (surface0 on base, SDK PluginButtons inside) ----
