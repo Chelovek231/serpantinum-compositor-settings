@@ -1,6 +1,8 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Window
 import qs.sdk
+import qs.reusables
 
 Popup {
     id: root
@@ -1117,11 +1119,19 @@ Popup {
                         enabled: !tabFlick.dragging && !tabFlick.flicking
                         NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                     }
+                    ScrollBar.vertical: StyledScrollBar {
+                        id: sideVBar
+                        policy: ScrollBar.AsNeeded
+                        barWidth: root.s(3)
+                        barColor: root.theme ? root.theme.surface2 : "transparent"
+                        opacity: (tabFlick.moving || hovered || pressed) ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
+                    }
 
                     Rectangle {
                         x: 0
                         y: root.page * root.s(40)
-                        width: tabFlick.width
+                        width: tabFlick.width - (sideVBar.size < 1.0 ? root.s(6) : 0)
                         height: root.s(36)
                         radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
                         color: root.theme ? root.theme.mauve : "transparent"
@@ -1143,7 +1153,7 @@ Popup {
 
                             x: 0
                             y: index * root.s(40)
-                            width: tabFlick.width
+                            width: tabFlick.width - (sideVBar.size < 1.0 ? root.s(6) : 0)
                             height: root.s(36)
                             scale: press.pressed ? 0.97 : 1
                             Behavior on scale { NumberAnimation { duration: 100 } }
@@ -1282,9 +1292,22 @@ Popup {
                             cacheBuffer: root.s(220)
                             bottomMargin: root.s(6)
                             model: root.displayedRows
+                            ScrollBar.vertical: StyledScrollBar {
+                                id: settingsVBar
+                                policy: ScrollBar.AsNeeded
+                                hoveredActive: true
+                                hoverEnabled: true
+                                leftPadding: root.s(4)
+                                rightPadding: root.s(1)
+                                barWidth: (pressed || hovered) ? root.s(6) : root.s(5)
+                                barColor: !root.theme ? "transparent"
+                                    : (pressed ? root.theme.mauve : (hovered ? root.theme.overlay0 : root.theme.surface2))
+                                Behavior on barWidth { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                Behavior on barColor { ColorAnimation { duration: 120 } }
+                            }
                             delegate: SettingRow {
                                 required property var modelData
-                                width: settingsList.width
+                                width: settingsList.width - (settingsVBar.size < 1.0 ? root.s(12) : 0)
                                 plugin: root.plugin
                                 spec: modelData
                                 value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)

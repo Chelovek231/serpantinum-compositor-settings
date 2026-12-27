@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.sdk
 import qs.reusables
@@ -37,6 +38,21 @@ ListView {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     cacheBuffer: s(180)
+    readonly property real contentW: pane.width - (bindsVBar.size < 1.0 ? pane.s(12) : 0)
+
+    ScrollBar.vertical: StyledScrollBar {
+        id: bindsVBar
+        policy: ScrollBar.AsNeeded
+        hoveredActive: true
+        hoverEnabled: true
+        leftPadding: pane.s(4)
+        rightPadding: pane.s(1)
+        barWidth: (pressed || hovered) ? pane.s(6) : pane.s(5)
+        barColor: !pane.theme ? "transparent"
+            : (pressed ? pane.theme.mauve : (hovered ? pane.theme.overlay0 : pane.theme.surface2))
+        Behavior on barWidth { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on barColor { ColorAnimation { duration: 120 } }
+    }
 
     readonly property var allMods: ["SUPER", "CTRL", "ALT", "SHIFT"]
     readonly property bool needsCmd: editAction === "exec"
@@ -238,7 +254,7 @@ ListView {
     }
 
     header: Column {
-        width: pane.width
+        width: pane.contentW
         spacing: pane.s(10)
         bottomPadding: pane.s(6)
 
@@ -470,7 +486,7 @@ ListView {
                 }
 
                 visible: matchesSearch
-                width: pane.width
+                width: pane.contentW
                 searchable: false
                 stackBelowWidth: 0
                 title: detailText
@@ -543,7 +559,7 @@ ListView {
         required property var modelData
         readonly property string info: modelData.detail ? (modelData.action + " · " + modelData.detail) : modelData.action
 
-        width: pane.width
+        width: pane.contentW
         searchable: false
         stackBelowWidth: 0
         title: exCard.info

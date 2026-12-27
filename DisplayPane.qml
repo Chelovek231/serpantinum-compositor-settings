@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.sdk
 import qs.reusables
@@ -29,8 +30,22 @@ Flickable {
 
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    contentWidth: width
+    contentWidth: col.width
     contentHeight: col.implicitHeight + s(8)
+
+    ScrollBar.vertical: StyledScrollBar {
+        id: displayVBar
+        policy: ScrollBar.AsNeeded
+        hoveredActive: true
+        hoverEnabled: true
+        leftPadding: pane.s(4)
+        rightPadding: pane.s(1)
+        barWidth: (pressed || hovered) ? pane.s(6) : pane.s(5)
+        barColor: !pane.theme ? "transparent"
+            : (pressed ? pane.theme.mauve : (hovered ? pane.theme.overlay0 : pane.theme.surface2))
+        Behavior on barWidth { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on barColor { ColorAnimation { duration: 120 } }
+    }
 
     function positionViewAtBeginning() {
         contentY = 0;
@@ -253,7 +268,7 @@ Flickable {
 
     Column {
         id: col
-        width: pane.width
+        width: pane.width - (displayVBar.size < 1.0 ? pane.s(12) : 0)
         spacing: pane.s(7)
 
         // ---- Active monitor summary card (surface0 on popup base, no border) ----
