@@ -37,7 +37,6 @@ KEYS = {
     "resize_corner": (int, 0, 4),
     "radius": (int, 0, 40),
     "rounding_power": (float, 1.0, 10.0),
-    "corner_shape": ("enum", ("smooth", "circular")),
     "no_radius_when_single": (bool,),
     "active_opacity": (float, 0.1, 1.0),
     "inactive_opacity": (float, 0.1, 1.0),
@@ -84,9 +83,9 @@ KEYS = {
     "dwindle_smart_resizing": (bool,),
     "dwindle_permanent_direction_override": (bool,),
     "dwindle_special_scale_factor": (float, 0.1, 1.0),
-    "dwindle_split_width_multiplier": (float, 0.1, 3.0),
+    "dwindle_split_width_multiplier": (float, 0.2, 3.0),
     "dwindle_use_active_for_splits": (bool,),
-    "dwindle_default_split_ratio": (float, 0.1, 1.9),
+    "dwindle_default_split_ratio": (float, 0.15, 1.85),
     "dwindle_split_bias": (int, 0, 1),
     "dwindle_precise_mouse_move": (bool,),
     "mango_dwindle_drop_simple_split": (bool,),
@@ -109,7 +108,7 @@ KEYS = {
     "mango_default_master_count": (int, 1, 5),
     "mango_tag_num": (int, 1, 20),
     # Scrolling
-    "scrolling_column_width": (float, 0.1, 1.0),
+    "scrolling_column_width": (float, 0.15, 1.0),
     "scrolling_fullscreen_on_one": (bool,),
     "scrolling_focus_fit_method": (int, 0, 1),
     "scrolling_follow_focus": (int, 0, 2),
@@ -155,7 +154,6 @@ KEYS = {
     "blur_popups_ignorealpha": (float, 0.0, 1.0),
     "blur_input_methods": (bool,),
     "blur_input_methods_ignorealpha": (float, 0.0, 1.0),
-    "blur_include_title_bar": (bool,),
     "blur_client_requests": (bool,),
     "blur_noise": (float, 0.0, 1.0),
     "blur_contrast": (float, 0.0, 2.0),
@@ -177,7 +175,7 @@ KEYS = {
     "blur_haze_iridescence": (float, 0.0, 1.0),
     "blur_ripple_strength": (int, 0, 32),
     "blur_ripple_radius": (int, 1, 1000),
-    "blur_ripple_duration": (float, 0.05, 5.0),
+    "blur_ripple_duration": (float, 0.1, 5.0),
     "blur_water_strength": (int, 0, 32),
     "blur_water_speed": (float, 0.0, 10.0),
 
@@ -233,7 +231,6 @@ KEYS = {
     "mango_anim_dur_close": (int, 0, 2000),
     "mango_anim_dur_move": (int, 0, 2000),
     "mango_anim_dur_tag": (int, 0, 2000),
-    "mango_anim_dur_overview": (int, 0, 2000),
     "mango_anim_dur_focus": (int, 0, 2000),
 
     # --- Groups & Tabs ---
@@ -396,7 +393,6 @@ KEYS = {
     "cursor_hide_on_tablet": (bool,),
     "cursor_no_warps": (bool,),
     "warp_mouse_to_focus": (bool,),
-    "mango_cursor_open_warp": (bool,),
     "sway_mouse_warping": ("enum", ("output", "container", "none")),
     "cursor_persistent_warps": (bool,),
     "cursor_warp_on_ws": (int, 0, 2),
@@ -863,7 +859,6 @@ MANGO = {
     "mango_anim_dur_close": ["animation_duration_close"],
     "mango_anim_dur_move": ["animation_duration_move"],
     "mango_anim_dur_tag": ["animation_duration_tag"],
-    "mango_anim_dur_overview": ["animation_duration_overview"],
     "mango_anim_dur_focus": ["animation_duration_focus"],
     # Overview
     "mango_enable_hotarea": ["enable_hotarea"],
@@ -909,7 +904,6 @@ MANGO = {
     # Cursor
     "cursor_size": ["cursor_size"],
     "warp_mouse_to_focus": ["warp_cursor"],
-    "mango_cursor_open_warp": ["cursor_open_warp"],
     # System
     "mango_idle_ignore_visible": ["idle_inhibit_ignore_visible"],
     "mango_idle_when_fs": ["idle_inhibit_when_fullscreen"],
@@ -984,7 +978,6 @@ UMBRIEL = {
     "border": "appearance.border_width",
     "resize_on_border": "input.tiled_edge_resize",
     "radius": "appearance.corner_radius",
-    "corner_shape": "appearance.corner_shape",
     "background_color": "colors.backdrop",
     "title_bar_mode": "appearance.title_bar.mode",
     "title_bar_height": "appearance.title_bar.height",
@@ -1000,7 +993,6 @@ UMBRIEL = {
     "blur": "appearance.blur.enabled",
     "blur_size": "appearance.blur.radius",
     "blur_passes": "appearance.blur.passes",
-    "blur_include_title_bar": "appearance.blur.include_title_bar",
     "blur_client_requests": "appearance.blur.client_requests",
     # Shadows
     "shadows": "appearance.shadow.enabled",
@@ -1222,7 +1214,7 @@ def render_binds(comp, binds, ours):
                 combo = " + ".join(b["mods"] + [b["key"]])
                 act, arg = b["action"], b["arg"]
                 dsp = {
-                    "exec": "hl.dsp.exec_cmd(%s)" % json.dumps(arg),
+                    "exec": "hl.dsp.exec_cmd(%s)" % json.dumps(arg, ensure_ascii=False),
                     "close": "hl.dsp.window.close()",
                     "fullscreen": 'hl.dsp.window.fullscreen({ action = "toggle" })',
                     "float": 'hl.dsp.window.float({ action = "toggle" })',
@@ -1235,8 +1227,8 @@ def render_binds(comp, binds, ours):
                     "move_right": 'hl.dsp.window.move({ direction = "r" })',
                     "move_up": 'hl.dsp.window.move({ direction = "u" })',
                     "move_down": 'hl.dsp.window.move({ direction = "d" })',
-                    "ws_switch": "hl.dsp.focus({ workspace = %s })" % json.dumps(arg),
-                    "ws_move": "hl.dsp.window.move({ workspace = %s })" % json.dumps(arg),
+                    "ws_switch": "hl.dsp.focus({ workspace = %s })" % json.dumps(arg, ensure_ascii=False),
+                    "ws_move": "hl.dsp.window.move({ workspace = %s })" % json.dumps(arg, ensure_ascii=False),
                     "reload": 'hl.dsp.exec_cmd("hyprctl reload")',
                     "exit": 'hl.dsp.exec_cmd("hyprctl dispatch exit")',
                 }[act]
@@ -1245,10 +1237,12 @@ def render_binds(comp, binds, ours):
                     opts.append("repeating = true")
                 if b["locked"]:
                     opts.append("locked = true")
+                combo_js = json.dumps(combo, ensure_ascii=False)
+                lines.append("hl.unbind(%s)" % combo_js)
                 if opts:
-                    lines.append("hl.bind(%s, %s, { %s })" % (json.dumps(combo), dsp, ", ".join(opts)))
+                    lines.append("hl.bind(%s, %s, { %s })" % (combo_js, dsp, ", ".join(opts)))
                 else:
-                    lines.append("hl.bind(%s, %s)" % (json.dumps(combo), dsp))
+                    lines.append("hl.bind(%s, %s)" % (combo_js, dsp))
             return "\n" + "\n".join(lines) + "\n"
         lines = []
         for b in binds:
@@ -1274,6 +1268,7 @@ def render_binds(comp, binds, ours):
                 "reload": "exec, hyprctl reload",
                 "exit": "exit,",
             }[act]
+            lines.append("unbind = %s, %s" % (mods, b["key"]))
             lines.append("%s = %s, %s, %s" % (kw, mods, b["key"], rhs))
         return "\n".join(lines) + "\n"
 
@@ -1357,10 +1352,10 @@ def render_binds(comp, binds, ours):
                 "overview": "overview-toggle",
                 "exit": "session-quit",
             }[act]
-            parts = ["action = %s" % json.dumps(rhs), "repeat = %s" % ("true" if b["repeat"] else "false")]
+            parts = ["action = %s" % json.dumps(rhs, ensure_ascii=False), "repeat = %s" % ("true" if b["repeat"] else "false")]
             if b["locked"]:
                 parts.append("allow_when_locked = true")
-            lines.append("%s = { %s }" % (json.dumps(combo), ", ".join(parts)))
+            lines.append("%s = { %s }" % (json.dumps(combo, ensure_ascii=False), ", ".join(parts)))
         return "\n".join(lines) + "\n"
 
     # Niri KDL
@@ -1376,7 +1371,7 @@ def render_binds(comp, binds, ours):
         attr_s = (" " + " ".join(attrs)) if attrs else ""
         act, arg = b["action"], b["arg"]
         rhs = {
-            "exec": "spawn-sh %s" % json.dumps(arg),
+            "exec": "spawn-sh %s" % json.dumps(arg, ensure_ascii=False),
             "close": "close-window",
             "fullscreen": "fullscreen-window",
             "float": "toggle-window-floating",
@@ -1658,7 +1653,8 @@ def niri_current(main, ours):
         out["tp_scroll_factor"] = num(pad, "scroll-factor")
         out["tp_clickfinger"] = word(pad, "click-method") == "clickfinger"
         out["tp_middle_emulation"] = flag(pad, "middle-emulation")
-        out["tp_tap_button_map"] = word(pad, "tap-button-map")
+        tbm = word(pad, "tap-button-map")
+        out["tp_tap_button_map"] = {"left-right-middle": "lrm", "left-middle-right": "lmr"}.get(tbm, tbm)
         out["tp_left_handed"] = flag(pad, "left-handed")
         out["tp_disabled_on_ext_mouse"] = flag(pad, "disabled-on-external-mouse")
         out["tp_accel_speed"] = num(pad, "accel-speed")
@@ -1849,7 +1845,7 @@ def render(comp, state, main, ours):
         def lua(x, pad):
             if isinstance(x, dict):
                 return "{\n" + "".join("%s  %s = %s,\n" % (pad, k, lua(v, pad + "  ")) for k, v in x.items()) + pad + "}"
-            return json.dumps(x)
+            return json.dumps(x, ensure_ascii=False)
         head = "-- %s\n" % note
         cfg = ("hl.config(%s)\n" % lua(tree, "")) if tree else ""
         return head + cfg + render_binds(comp, binds, ours)
@@ -1896,7 +1892,7 @@ def render(comp, state, main, ours):
                 v = "sloppy" if v else "off"
             elif k == "cursor_inactive_timeout":
                 v = int(v) * 1000
-            tables.setdefault(table, []).append("%s = %s" % (leaf, json.dumps(v)))
+            tables.setdefault(table, []).append("%s = %s" % (leaf, json.dumps(v, ensure_ascii=False)))
         return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_binds(comp, binds, ours)
 
     # --- Niri KDL ---
@@ -1910,10 +1906,10 @@ def render(comp, state, main, ours):
         layout.append("gaps %d" % state["gaps_in"])
     if "niri_center_focused_column" in state:
         layout.append('center-focused-column "%s"' % state["niri_center_focused_column"])
-    if state.get("niri_always_center_single"):
-        layout.append("always-center-single-column")
-    if state.get("niri_empty_ws_above_first"):
-        layout.append("empty-workspace-above-first")
+    if "niri_always_center_single" in state:
+        layout.append("always-center-single-column" if state["niri_always_center_single"] else "always-center-single-column false")
+    if "niri_empty_ws_above_first" in state:
+        layout.append("empty-workspace-above-first" if state["niri_empty_ws_above_first"] else "empty-workspace-above-first false")
     if "niri_default_column_display" in state:
         layout.append('default-column-display "%s"' % state["niri_default_column_display"])
     if "scrolling_column_width" in state:
@@ -1966,7 +1962,9 @@ def render(comp, state, main, ours):
             sc = state.get("shadow_color", cur.get("shadow_color"))
             if sc:
                 s_lines.append('color "%s"' % sc)
-            if state.get("shadow_draw_behind", cur.get("shadow_draw_behind")):
+            if "shadow_draw_behind" in state:
+                s_lines.append("draw-behind-window true" if state["shadow_draw_behind"] else "draw-behind-window false")
+            elif cur.get("shadow_draw_behind"):
                 s_lines.append("draw-behind-window true")
         layout.append("shadow {\n        %s\n    }" % "\n        ".join(s_lines))
 
@@ -1985,9 +1983,13 @@ def render(comp, state, main, ours):
         if not t_on:
             t_lines.append("off")
         else:
-            if state.get("niri_tab_hide_single", cur.get("niri_tab_hide_single")):
+            if "niri_tab_hide_single" in state:
+                t_lines.append("hide-when-single-tab" if state["niri_tab_hide_single"] else "hide-when-single-tab false")
+            elif cur.get("niri_tab_hide_single"):
                 t_lines.append("hide-when-single-tab")
-            if state.get("niri_tab_place_within", cur.get("niri_tab_place_within")):
+            if "niri_tab_place_within" in state:
+                t_lines.append("place-within-column" if state["niri_tab_place_within"] else "place-within-column false")
+            elif cur.get("niri_tab_place_within"):
                 t_lines.append("place-within-column")
             pos = state.get("niri_tab_position", cur.get("niri_tab_position"))
             if pos:
@@ -2024,11 +2026,11 @@ def render(comp, state, main, ours):
             o_lines.append('backdrop-color "%s"' % state["niri_overview_backdrop"])
         out.append("overview {\n    " + "\n    ".join(o_lines) + "\n}")
 
-    if state.get("niri_hotkey_overlay_skip"):
-        out.append("hotkey-overlay {\n    skip-at-startup\n}")
+    if "niri_hotkey_overlay_skip" in state:
+        out.append("hotkey-overlay {\n    %s\n}" % ("skip-at-startup" if state["niri_hotkey_overlay_skip"] else "skip-at-startup false"))
 
-    if state.get("niri_prefer_no_csd"):
-        out.append("prefer-no-csd")
+    if "niri_prefer_no_csd" in state:
+        out.append("prefer-no-csd" if state["niri_prefer_no_csd"] else "prefer-no-csd false")
 
     if any(k in state for k in ("cursor_theme", "cursor_size", "cursor_inactive_timeout", "cursor_hide_on_key_press")):
         c_lines = []
@@ -2038,7 +2040,9 @@ def render(comp, state, main, ours):
         cs = state.get("cursor_size", cur.get("cursor_size"))
         if cs is not None:
             c_lines.append("xcursor-size %d" % cs)
-        if state.get("cursor_hide_on_key_press", cur.get("cursor_hide_on_key_press")):
+        if "cursor_hide_on_key_press" in state:
+            c_lines.append("hide-when-typing" if state["cursor_hide_on_key_press"] else "hide-when-typing false")
+        elif cur.get("cursor_hide_on_key_press"):
             c_lines.append("hide-when-typing")
         cit = state.get("cursor_inactive_timeout", cur.get("cursor_inactive_timeout"))
         if cit:
@@ -2048,12 +2052,18 @@ def render(comp, state, main, ours):
 
     inputs = []
     input_top = []
-    if state.get("follow_mouse"):
-        input_top.append("focus-follows-mouse")
-    if state.get("warp_mouse_to_focus"):
-        input_top.append("warp-mouse-to-focus")
-    if state.get("niri_disable_power_key"):
-        input_top.append("disable-power-key-handling")
+    if "follow_mouse" in state:
+        if state["follow_mouse"]:
+            input_top.append("focus-follows-mouse")
+        elif cur.get("follow_mouse"):
+            raise RuntimeError("niri does not accept 'focus-follows-mouse false'; remove that line from your config.kdl")
+    if "warp_mouse_to_focus" in state:
+        if state["warp_mouse_to_focus"]:
+            input_top.append("warp-mouse-to-focus")
+        elif cur.get("warp_mouse_to_focus"):
+            raise RuntimeError("niri does not accept 'warp-mouse-to-focus false'; remove that line from your config.kdl")
+    if "niri_disable_power_key" in state:
+        input_top.append("disable-power-key-handling" if state["niri_disable_power_key"] else "disable-power-key-handling false")
 
     def keep(body, names):
         return [l.strip() for l in (body or "").splitlines() if l.strip() and l.split()[0].rstrip(";") not in names]
@@ -2073,7 +2083,9 @@ def render(comp, state, main, ours):
             v = state.get(key, cur.get(key))
             if v is not None:
                 rest.append("%s %d" % (name, v))
-        if state.get("numlock_by_default", cur.get("numlock_by_default")):
+        if "numlock_by_default" in state:
+            rest.append("numlock" if state["numlock_by_default"] else "numlock false")
+        elif cur.get("numlock_by_default"):
             rest.append("numlock")
         tl = state.get("niri_track_layout", cur.get("niri_track_layout"))
         if tl:
@@ -2103,7 +2115,8 @@ def render(comp, state, main, ours):
             elif key == "tp_clickfinger":
                 lines.append('%s "%s"' % (name, "clickfinger" if v else "button-areas"))
             elif key == "tp_tap_button_map":
-                lines.append('%s "%s"' % (name, v))
+                niri_tbm = {"lrm": "left-right-middle", "lmr": "left-middle-right"}.get(v, v)
+                lines.append('%s "%s"' % (name, niri_tbm))
             elif key == "tp_tap_and_drag":
                 if not v:
                     lines.append("drag false")
@@ -2179,6 +2192,7 @@ def verify(comp, main, state):
     check = {
         "niri": ["niri", "validate", "-c", str(main)],
         "sway": ["sway", "-C", "-c", str(main)],
+        "mango": ["mango", "-c", str(main), "-p"],
         "umbriel": ["umbriel", "config", "validate", "-c", str(main)],
     }.get(comp)
     if check:
@@ -2213,6 +2227,35 @@ def supported_for(comp, hypr_desc=None):
     return list(SUPPORTED[comp])
 
 
+def umbriel_main_conflicts(main, state):
+    """Umbriel applies config.toml after its includes, so keys defined directly in config.toml override our file."""
+    import tomllib
+    try:
+        direct = tomllib.loads(read(main) or "")
+    except Exception:
+        return []
+    conflicts = []
+    for k in state:
+        if k == "__binds":
+            direct_kb = direct.get("keybinds")
+            if isinstance(direct_kb, dict):
+                mod_map = {"SUPER": "Mod", "CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
+                for b in state[k]:
+                    combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
+                    if combo in direct_kb:
+                        conflicts.append("keybinds." + combo)
+            continue
+        dotted = UMBRIEL.get(k)
+        if not dotted:
+            continue
+        node = direct
+        for part in dotted.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if node is not None:
+            conflicts.append(dotted)
+    return conflicts
+
+
 def apply(comp, changes, hypr_desc=None):
     main, ours = paths(comp)
     if not main.exists():
@@ -2235,6 +2278,13 @@ def apply(comp, changes, hypr_desc=None):
             state.pop(key, None)
         else:
             state[key] = clean(key, value)
+    if comp == "umbriel":
+        conflicts = umbriel_main_conflicts(main, state)
+        if conflicts:
+            raise RuntimeError(
+                "Umbriel applies %s after includes; remove or edit directly there: %s"
+                % (main.name, ", ".join(conflicts))
+            )
     old = {p: (p.read_text() if p.exists() else None) for p in (main, ours, state_file)}
     backup = main.with_name(main.name + ".before-compositor-plugin")
     try:
@@ -2244,7 +2294,7 @@ def apply(comp, changes, hypr_desc=None):
         linked = with_include(comp, old[main], ours)
         if linked != old[main]:
             put(main, linked)
-        put(state_file, json.dumps(state))
+        put(state_file, json.dumps(state, ensure_ascii=False))
         error = verify(comp, main, state)
         if error:
             raise RuntimeError(error)
@@ -2263,6 +2313,20 @@ def main(argv):
     try:
         if comp not in SUPPORTED:
             raise RuntimeError("unsupported compositor: " + comp)
+        conf, ours = paths(comp)
+        if command == "get" and not conf.exists():
+            print(json.dumps({
+                "supported": [],
+                "values": {},
+                "base_values": {},
+                "changed": [],
+                "binds": [],
+                "bind_actions": [],
+                "existing_binds": [],
+                "error": "config not found: %s" % conf,
+                "file": str(ours),
+            }))
+            return
         hypr_desc = hypr_descriptions() if comp == "hyprland" else None
         error = None
         if command == "set":
@@ -2272,7 +2336,6 @@ def main(argv):
                     hypr_desc = hypr_descriptions()
             except Exception as e:
                 error = str(e)
-        conf, ours = paths(comp)
         state = json.loads(read(ours.parent / (NAME + "-state.json")) or "{}")
         saved_binds = state.get("__binds", [])
         opt_state = {k: v for k, v in state.items() if k != "__binds"}
@@ -2289,9 +2352,9 @@ def main(argv):
             "existing_binds": existing_binds(comp, conf, ours),
             "error": error,
             "file": str(ours),
-        }))
+        }, ensure_ascii=False))
     except Exception as e:
-        print(json.dumps({"error": str(e), "supported": [], "values": {}, "base_values": {}, "changed": [], "binds": [], "bind_actions": [], "existing_binds": []}))
+        print(json.dumps({"error": str(e), "supported": [], "values": {}, "base_values": {}, "changed": [], "binds": [], "bind_actions": [], "existing_binds": []}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

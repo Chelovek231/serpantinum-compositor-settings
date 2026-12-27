@@ -1,7 +1,9 @@
 import QtQuick
+import QtQuick.Layouts
 import qs.sdk
+import qs.reusables
 
-// Interactive keybindings editor + live active binds viewer
+// Interactive keybindings editor + active config binds viewer built from SDK controls
 Column {
     id: pane
 
@@ -18,11 +20,13 @@ Column {
     readonly property var theme: plugin ? plugin.theme : null
     readonly property color accent: theme ? theme.mauve : "transparent"
     readonly property color pendingColor: theme ? theme.peach : "transparent"
+    readonly property bool hasInputFocus: keyInput.hasFocus || cmdInput.hasFocus
 
     property var editMods: ["SUPER"]
     property string editKey: ""
     property string editAction: "exec"
     property string editArg: ""
+    property int editWs: 1
     property bool editRepeat: false
     property bool editLocked: false
     property int editIndex: -1
@@ -34,6 +38,22 @@ Column {
     readonly property var allMods: ["SUPER", "CTRL", "ALT", "SHIFT"]
     readonly property bool needsCmd: editAction === "exec"
     readonly property bool needsWs: editAction === "ws_switch" || editAction === "ws_move"
+    readonly property var actionLabels: bindActions.map(a => tr("bact_" + a))
+    readonly property int actionIndex: Math.max(0, bindActions.indexOf(editAction))
+
+    readonly property string currentComboNorm: {
+        const k = editKey.trim();
+        if (!k) return "";
+        return allMods.filter(m => editMods.indexOf(m) >= 0).concat([k]).join(" + ").toLowerCase();
+    }
+
+    readonly property bool conflictsExisting: {
+        if (!currentComboNorm || !existingBinds.length) return false;
+        for (let i = 0; i < existingBinds.length; i++) {
+            if (String(existingBinds[i].combo || "").toLowerCase() === currentComboNorm) return true;
+        }
+        return false;
+    }
 
     function toggleMod(m) {
         const idx = editMods.indexOf(m);
@@ -48,6 +68,7 @@ Column {
         editKey = "";
         editAction = bindActions.length ? bindActions[0] : "exec";
         editArg = "";
+        editWs = 1;
         editRepeat = false;
         editLocked = false;
         editIndex = -1;
@@ -62,6 +83,7 @@ Column {
         editKey = b.key || "";
         editAction = b.action || "exec";
         editArg = b.arg || "";
+        editWs = (b.action === "ws_switch" || b.action === "ws_move") ? (parseInt(b.arg, 10) || 1) : 1;
         editRepeat = !!b.repeat;
         editLocked = !!b.locked;
         editIndex = idx;
@@ -75,21 +97,23 @@ Column {
             formError = tr("bind_err_key");
             return;
         }
-        const a = editArg.trim();
-        if (needsCmd && !a) {
-            formError = tr("bind_err_cmd");
-            return;
-        }
-        if (needsWs && (!/^\d{1,2}$/.test(a) || Number(a) < 1 || Number(a) > 20)) {
-            formError = tr("bind_err_ws");
-            return;
+        let argVal = "";
+        if (needsCmd) {
+            argVal = editArg.trim();
+            if (!argVal) {
+                formError = tr("bind_err_cmd");
+                return;
+            }
+        } else if (needsWs) {
+            const ws = Math.max(1, Math.min(20, Math.round(editWs)));
+            argVal = String(ws);
         }
         formError = "";
         const entry = {
             mods: allMods.filter(x => editMods.indexOf(x) >= 0),
             key: k,
             action: editAction,
-            arg: (needsCmd || needsWs) ? a : "",
+            arg: argVal,
             repeat: editRepeat,
             locked: editLocked
         };
@@ -114,6 +138,16 @@ Column {
         return parts.join(" + ");
     }
 
+    // Maps physical QWERTY + Cyrillic (ЙЦУКЕН) keys to XKB key names
+    readonly property var cyrillicToKey: ({
+        "й": "Q", "ц": "W", "у": "E", "к": "R", "е": "T", "н": "Y", "г": "U", "ш": "I", "щ": "O", "з": "P",
+        "х": "bracketleft", "ъ": "bracketright", "ё": "grave",
+        "ф": "A", "ы": "S", "в": "D", "а": "F", "п": "G", "р": "H", "о": "J", "л": "K", "д": "L",
+        "ж": "semicolon", "э": "apostrophe",
+        "я": "Z", "ч": "X", "с": "C", "м": "V", "и": "B", "т": "N", "ь": "M",
+        "б": "comma", "ю": "period"
+    })
+
     function mapQtKey(event) {
         const k = event.key;
         if (k === Qt.Key_Control || k === Qt.Key_Shift || k === Qt.Key_Alt || k === Qt.Key_Meta || k === Qt.Key_Super_L || k === Qt.Key_Super_R) return "";
@@ -122,7 +156,7 @@ Column {
         special[Qt.Key_Enter] = "Return";
         special[Qt.Key_Space] = "Space";
         special[Qt.Key_Tab] = "Tab";
-        special[Qt.Key_Escape] = "Escape";
+        special[Qt.Key_Backtab] = "Tab";
         special[Qt.Key_Backspace] = "BackSpace";
         special[Qt.Key_Delete] = "Delete";
         special[Qt.Key_Insert] = "Insert";
@@ -141,6 +175,8 @@ Column {
         special[Qt.Key_Period] = "period";
         special[Qt.Key_Slash] = "slash";
         special[Qt.Key_Semicolon] = "semicolon";
+        special[Qt.Key_Apostrophe] = "apostrophe";
+        special[Qt.Key_QuoteLeft] = "grave";
         special[Qt.Key_BracketLeft] = "bracketleft";
         special[Qt.Key_BracketRight] = "bracketright";
         special[Qt.Key_VolumeUp] = "XF86AudioRaiseVolume";
@@ -153,10 +189,17 @@ Column {
         if (k >= Qt.Key_F1 && k <= Qt.Key_F12) return "F" + (k - Qt.Key_F1 + 1);
         if (k >= Qt.Key_A && k <= Qt.Key_Z) return String.fromCharCode(65 + (k - Qt.Key_A));
         if (k >= Qt.Key_0 && k <= Qt.Key_9) return String.fromCharCode(48 + (k - Qt.Key_0));
+        // Support Cyrillic (and other shifted/layout chars) via character map
+        const ch = (event.text || "").toLowerCase();
+        if (ch && cyrillicToKey[ch]) return cyrillicToKey[ch];
+        // Direct Qt Cyrillic keysym fallback (0x0410..0x044f)
+        if (k >= 0x0410 && k <= 0x044f) {
+            const c = String.fromCharCode(k).toLowerCase();
+            if (cyrillicToKey[c]) return cyrillicToKey[c];
+        }
         return "";
     }
 
-    // Hidden key capture target while recording
     Item {
         id: keyCatcher
         width: 0
@@ -164,6 +207,11 @@ Column {
         focus: pane.recording
         Keys.onPressed: event => {
             if (!pane.recording) return;
+            if (event.key === Qt.Key_Escape) {
+                pane.recording = false;
+                event.accepted = true;
+                return;
+            }
             const name = pane.mapQtKey(event);
             if (!name) return;
             const mods = [];
@@ -179,24 +227,24 @@ Column {
         }
     }
 
-    // ---- Editor Card ----
+    // ---- Editor Card (surface0 on popup base, controls inside are surface1) ----
     Rectangle {
         width: pane.width
-        height: editorCol.implicitHeight + pane.s(24)
-        radius: pane.s(12)
+        height: editorCol.implicitHeight + pane.s(28)
+        radius: pane.theme ? pane.theme.borderRadius : pane.s(12)
         color: pane.theme ? pane.theme.surface0 : "transparent"
 
         Column {
             id: editorCol
             x: pane.s(14)
-            y: pane.s(12)
+            y: pane.s(14)
             width: parent.width - pane.s(28)
             spacing: pane.s(10)
 
             PluginText {
                 text: pane.tr(pane.editIndex >= 0 ? "bind_edit_title" : "bind_add_title")
-                color: pane.accent
-                font.pixelSize: pane.s(11.5)
+                color: pane.theme ? pane.theme.subtext0 : "transparent"
+                font.pixelSize: pane.s(12)
                 font.bold: true
             }
 
@@ -207,265 +255,157 @@ Column {
 
                 Repeater {
                     model: pane.allMods
-                    Rectangle {
+                    PluginButton {
                         required property string modelData
                         readonly property bool active: pane.editMods.indexOf(modelData) >= 0
-                        width: modLbl.implicitWidth + pane.s(16)
-                        height: pane.s(30)
-                        radius: pane.s(8)
-                        color: active ? pane.accent : (pane.theme ? pane.theme.crust : "transparent")
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        PluginText {
-                            id: modLbl
-                            anchors.centerIn: parent
-                            text: modelData
-                            color: active
-                                ? (pane.theme ? pane.theme.crust : "transparent")
-                                : (pane.theme ? pane.theme.text : "transparent")
-                            font.pixelSize: pane.s(11)
-                            font.bold: active
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: pane.toggleMod(modelData)
-                        }
-                    }
-                }
-
-                // Key name input
-                Rectangle {
-                    width: pane.s(130)
-                    height: pane.s(30)
-                    radius: pane.s(8)
-                    color: pane.theme ? pane.theme.crust : "transparent"
-                    border.width: keyInput.activeFocus ? 1 : 0
-                    border.color: keyInput.activeFocus ? pane.accent : "transparent"
-
-                    TextInput {
-                        id: keyInput
-                        anchors.fill: parent
-                        anchors.margins: pane.s(7)
-                        verticalAlignment: TextInput.AlignVCenter
-                        clip: true
-                        color: pane.theme ? pane.theme.text : "transparent"
-                        font.family: pane.theme ? pane.theme.fontFamily : ""
-                        font.pixelSize: pane.s(12)
-                        selectByMouse: true
-                        validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_:\-]{0,40}/ }
-                        text: pane.editKey
-                        onTextEdited: { pane.editKey = text; pane.formError = ""; }
-                    }
-                    PluginText {
-                        x: pane.s(8)
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: !keyInput.text && !keyInput.activeFocus
-                        text: pane.tr("bind_key_placeholder")
-                        color: pane.theme ? pane.theme.subtext0 : "transparent"
-                        font.pixelSize: pane.s(11)
-                    }
-                }
-
-                // Record shortcut button
-                Rectangle {
-                    width: recLbl.implicitWidth + pane.s(18)
-                    height: pane.s(30)
-                    radius: pane.s(8)
-                    color: pane.recording
-                        ? pane.pendingColor
-                        : (pane.theme ? pane.theme.surface1 : "transparent")
-                    Behavior on color { ColorAnimation { duration: 160 } }
-                    PluginText {
-                        id: recLbl
-                        anchors.centerIn: parent
-                        text: pane.tr(pane.recording ? "bind_recording" : "bind_record")
-                        color: pane.recording
+                        text: modelData
+                        implicitHeight: Math.round(pane.s(32))
+                        horizontalPadding: Math.round(pane.s(12))
+                        accentColor: active ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                        textColor: active
                             ? (pane.theme ? pane.theme.crust : "transparent")
                             : (pane.theme ? pane.theme.text : "transparent")
-                        font.pixelSize: pane.s(11)
-                        font.bold: pane.recording
+                        onClicked: pane.toggleMod(modelData)
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            pane.recording = !pane.recording;
-                            if (pane.recording) keyCatcher.forceActiveFocus();
-                        }
+                }
+
+                PluginInput {
+                    id: keyInput
+                    plugin: pane.plugin
+                    implicitWidth: Math.round(pane.s(136))
+                    placeholderText: pane.tr("bind_key_placeholder")
+                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                    borderColor: "transparent"
+                    validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_:\-]{0,40}/ }
+                    Binding on text {
+                        when: !keyInput.hasFocus
+                        value: pane.editKey
+                    }
+                    onTextEdited: t => { pane.editKey = t; pane.formError = ""; }
+                }
+
+                PluginButton {
+                    text: pane.tr(pane.recording ? "bind_recording" : "bind_record")
+                    icon: "󰌌"
+                    implicitHeight: Math.round(pane.s(32))
+                    accentColor: pane.recording ? pane.pendingColor : (pane.theme ? pane.theme.surface1 : "transparent")
+                    textColor: pane.recording
+                        ? (pane.theme ? pane.theme.crust : "transparent")
+                        : (pane.theme ? pane.theme.text : "transparent")
+                    onClicked: {
+                        pane.recording = !pane.recording;
+                        if (pane.recording) keyCatcher.forceActiveFocus();
                     }
                 }
             }
 
-            // Action picker
-            Flow {
+            // Action selector + argument
+            RowLayout {
                 width: parent.width
-                spacing: pane.s(4)
-                Repeater {
-                    model: pane.bindActions
-                    Rectangle {
-                        required property string modelData
-                        readonly property bool selected: pane.editAction === modelData
-                        width: actLbl.implicitWidth + pane.s(14)
-                        height: pane.s(26)
-                        radius: pane.s(7)
-                        color: selected
-                            ? pane.accent
-                            : (actArea.containsMouse
-                                ? (pane.theme ? pane.theme.surface2 : "transparent")
-                                : (pane.theme ? pane.theme.crust : "transparent"))
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        PluginText {
-                            id: actLbl
-                            anchors.centerIn: parent
-                            text: pane.tr("bact_" + modelData)
-                            color: selected
-                                ? (pane.theme ? pane.theme.crust : "transparent")
-                                : (pane.theme ? pane.theme.text : "transparent")
-                            font.pixelSize: pane.s(11)
-                            font.bold: selected
-                        }
-                        MouseArea {
-                            id: actArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: { pane.editAction = modelData; pane.formError = ""; }
+                spacing: pane.s(8)
+
+                PluginDropdown {
+                    plugin: pane.plugin
+                    Layout.preferredWidth: Math.round(pane.s(200))
+                    options: pane.actionLabels
+                    currentIndex: pane.actionIndex
+                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                    hoverColor: pane.theme ? pane.theme.surface2 : "transparent"
+                    dropdownColor: pane.theme ? pane.theme.surface0 : "transparent"
+                    borderColor: "transparent"
+                    onSelected: idx => {
+                        if (idx >= 0 && idx < pane.bindActions.length) {
+                            pane.editAction = pane.bindActions[idx];
+                            pane.formError = "";
                         }
                     }
                 }
-            }
 
-            // Command or Workspace argument field
-            Rectangle {
-                visible: pane.needsCmd || pane.needsWs
-                width: parent.width
-                height: pane.s(32)
-                radius: pane.s(8)
-                color: pane.theme ? pane.theme.crust : "transparent"
-                border.width: argInput.activeFocus ? 1 : 0
-                border.color: argInput.activeFocus ? pane.accent : "transparent"
-
-                TextInput {
-                    id: argInput
-                    anchors.fill: parent
-                    anchors.margins: pane.s(8)
-                    verticalAlignment: TextInput.AlignVCenter
-                    clip: true
-                    color: pane.theme ? pane.theme.text : "transparent"
-                    font.family: pane.theme ? pane.theme.fontFamily : ""
-                    font.pixelSize: pane.s(12)
-                    selectByMouse: true
-                    text: pane.editArg
-                    onTextEdited: { pane.editArg = text; pane.formError = ""; }
+                PluginInput {
+                    id: cmdInput
+                    visible: pane.needsCmd
+                    Layout.fillWidth: true
+                    plugin: pane.plugin
+                    placeholderText: pane.tr("bind_cmd_placeholder")
+                    baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                    borderColor: "transparent"
+                    showClearButton: true
+                    Binding on text {
+                        when: !cmdInput.hasFocus
+                        value: pane.editArg
+                    }
+                    onTextEdited: t => { pane.editArg = t; pane.formError = ""; }
+                    onCleared: pane.editArg = ""
                     onAccepted: pane.saveForm()
                 }
-                PluginText {
-                    x: pane.s(8)
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: !argInput.text && !argInput.activeFocus
-                    text: pane.tr(pane.needsWs ? "bind_ws_placeholder" : "bind_cmd_placeholder")
-                    color: pane.theme ? pane.theme.subtext0 : "transparent"
-                    font.pixelSize: pane.s(11.5)
+
+                PluginNumber {
+                    visible: pane.needsWs
+                    plugin: pane.plugin
+                    from: 1
+                    to: 20
+                    stepSize: 1
+                    value: pane.editWs
+                    onTriggered: pane.editWs = Math.round(value)
+                }
+
+                Item {
+                    visible: !pane.needsCmd
+                    Layout.fillWidth: true
                 }
             }
 
-            // Flags + Add/Update button row
-            Item {
+            // Flags + Add/Update buttons
+            RowLayout {
                 width: parent.width
-                height: pane.s(30)
+                spacing: pane.s(6)
 
-                Row {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: pane.s(6)
-
-                    Rectangle {
-                        width: repLbl.implicitWidth + pane.s(16)
-                        height: pane.s(26)
-                        radius: pane.s(7)
-                        color: pane.editRepeat ? pane.accent : (pane.theme ? pane.theme.crust : "transparent")
-                        PluginText {
-                            id: repLbl
-                            anchors.centerIn: parent
-                            text: pane.tr("bind_flag_repeat")
-                            color: pane.editRepeat
-                                ? (pane.theme ? pane.theme.crust : "transparent")
-                                : (pane.theme ? pane.theme.subtext0 : "transparent")
-                            font.pixelSize: pane.s(11)
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: pane.editRepeat = !pane.editRepeat
-                        }
-                    }
-
-                    Rectangle {
-                        width: lockLbl.implicitWidth + pane.s(16)
-                        height: pane.s(26)
-                        radius: pane.s(7)
-                        color: pane.editLocked ? pane.accent : (pane.theme ? pane.theme.crust : "transparent")
-                        PluginText {
-                            id: lockLbl
-                            anchors.centerIn: parent
-                            text: pane.tr("bind_flag_locked")
-                            color: pane.editLocked
-                                ? (pane.theme ? pane.theme.crust : "transparent")
-                                : (pane.theme ? pane.theme.subtext0 : "transparent")
-                            font.pixelSize: pane.s(11)
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: pane.editLocked = !pane.editLocked
-                        }
-                    }
+                PluginButton {
+                    text: pane.tr("bind_flag_repeat")
+                    implicitHeight: Math.round(pane.s(30))
+                    accentColor: pane.editRepeat ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                    textColor: pane.editRepeat
+                        ? (pane.theme ? pane.theme.crust : "transparent")
+                        : (pane.theme ? pane.theme.text : "transparent")
+                    onClicked: pane.editRepeat = !pane.editRepeat
                 }
 
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: pane.s(6)
-
-                    Rectangle {
-                        visible: pane.editIndex >= 0
-                        width: cancelEditLbl.implicitWidth + pane.s(18)
-                        height: pane.s(28)
-                        radius: pane.s(8)
-                        color: pane.theme ? pane.theme.surface1 : "transparent"
-                        PluginText {
-                            id: cancelEditLbl
-                            anchors.centerIn: parent
-                            text: pane.tr("discard")
-                            font.pixelSize: pane.s(11.5)
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: pane.resetForm()
-                        }
-                    }
-
-                    Rectangle {
-                        width: addLbl.implicitWidth + pane.s(22)
-                        height: pane.s(28)
-                        radius: pane.s(8)
-                        color: pane.accent
-                        PluginText {
-                            id: addLbl
-                            anchors.centerIn: parent
-                            text: pane.tr(pane.editIndex >= 0 ? "bind_save_btn" : "bind_add_btn")
-                            color: pane.theme ? pane.theme.crust : "transparent"
-                            font.pixelSize: pane.s(11.5)
-                            font.bold: true
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: pane.saveForm()
-                        }
-                    }
+                PluginButton {
+                    text: pane.tr("bind_flag_locked")
+                    implicitHeight: Math.round(pane.s(30))
+                    accentColor: pane.editLocked ? pane.accent : (pane.theme ? pane.theme.surface1 : "transparent")
+                    textColor: pane.editLocked
+                        ? (pane.theme ? pane.theme.crust : "transparent")
+                        : (pane.theme ? pane.theme.text : "transparent")
+                    onClicked: pane.editLocked = !pane.editLocked
                 }
+
+                Item { Layout.fillWidth: true }
+
+                PluginButton {
+                    visible: pane.editIndex >= 0
+                    text: pane.tr("discard")
+                    implicitHeight: Math.round(pane.s(32))
+                    accentColor: pane.theme ? pane.theme.surface1 : "transparent"
+                    textColor: pane.theme ? pane.theme.text : "transparent"
+                    onClicked: pane.resetForm()
+                }
+
+                PluginButton {
+                    text: pane.tr(pane.editIndex >= 0 ? "bind_save_btn" : "bind_add_btn")
+                    implicitHeight: Math.round(pane.s(32))
+                    accentColor: pane.accent
+                    textColor: pane.theme ? pane.theme.crust : "transparent"
+                    onClicked: pane.saveForm()
+                }
+            }
+
+            PluginText {
+                visible: pane.conflictsExisting && pane.formError.length === 0
+                textFormat: Text.PlainText
+                text: pane.tr("bind_replaces_existing")
+                color: pane.pendingColor
+                font.pixelSize: pane.s(11)
             }
 
             PluginText {
@@ -478,32 +418,24 @@ Column {
         }
     }
 
-    // ---- Custom Plugin Binds Section ----
+    // ---- Custom Plugin Binds Heading (sentence case, subtext0) ----
     Item {
         width: pane.width
-        height: pane.s(24)
+        height: pane.s(26)
         PluginText {
-            id: customHdr
             x: pane.s(4)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: pane.s(4)
             text: pane.tr("sec_plugin_binds") + " (" + pane.binds.length + ")"
-            color: pane.pending ? pane.pendingColor : pane.accent
-            font.pixelSize: pane.s(11)
+            color: pane.pending ? pane.pendingColor : (pane.theme ? pane.theme.subtext0 : "transparent")
+            font.pixelSize: pane.s(12)
             font.bold: true
-        }
-        Rectangle {
-            x: customHdr.x + customHdr.implicitWidth + pane.s(10)
-            width: Math.max(0, parent.width - x - pane.s(4))
-            height: 1
-            anchors.verticalCenter: customHdr.verticalCenter
-            color: pane.theme ? Qt.alpha(pane.theme.surface2, 0.55) : "transparent"
         }
     }
 
     PluginText {
         visible: pane.binds.length === 0
-        x: pane.s(8)
+        x: pane.s(6)
         text: pane.tr("bind_empty")
         color: pane.theme ? pane.theme.subtext0 : "transparent"
         font.pixelSize: pane.s(12)
@@ -511,7 +443,7 @@ Column {
 
     Repeater {
         model: pane.binds
-        Rectangle {
+        SettingsRow {
             id: bindCard
             required property var modelData
             required property int index
@@ -525,84 +457,50 @@ Column {
 
             visible: matchesSearch
             width: pane.width
-            height: matchesSearch ? pane.s(46) : 0
-            radius: pane.s(11)
-            color: pane.theme ? (bHover.hovered ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            border.width: pane.editIndex === index ? 1 : 0
-            border.color: pane.editIndex === index ? pane.accent : "transparent"
-            Behavior on color { ColorAnimation { duration: 160 } }
-            HoverHandler { id: bHover }
+            searchable: false
+            stackBelowWidth: 0
+            title: detailText
+            baseColor: pane.theme ? (pane.editIndex === index ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+            borderWidth: 0
+            borderColor: "transparent"
+            verticalPadding: pane.s(8)
+            horizontalPadding: pane.s(12)
 
-            Rectangle {
-                id: comboBadge
-                x: pane.s(12)
-                anchors.verticalCenter: parent.verticalCenter
-                width: comboLbl.implicitWidth + pane.s(16)
-                height: pane.s(26)
-                radius: pane.s(7)
-                color: pane.theme ? pane.theme.crust : "transparent"
-                PluginText {
-                    id: comboLbl
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: bindCard.comboText
-                    color: pane.accent
-                    font.pixelSize: pane.s(11)
-                    font.bold: true
-                }
-            }
-
-            PluginText {
-                x: comboBadge.x + comboBadge.width + pane.s(10)
-                width: Math.max(0, parent.width - x - pane.s(74))
-                anchors.verticalCenter: parent.verticalCenter
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: bindCard.detailText
-                font.pixelSize: pane.s(12)
-            }
-
-            Row {
-                anchors.right: parent.right
-                anchors.rightMargin: pane.s(10)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: pane.s(4)
-
+            titleBadge: Component {
                 Rectangle {
-                    width: pane.s(26)
-                    height: pane.s(26)
-                    radius: pane.s(7)
-                    color: pane.theme ? pane.theme.crust : "transparent"
-                    PluginIcon {
-                        anchors.centerIn: parent
-                        text: "󰏫"
-                        font.pixelSize: pane.s(12)
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: pane.startEdit(bindCard.index)
-                    }
-                }
-
-                Rectangle {
-                    width: pane.s(26)
-                    height: pane.s(26)
-                    radius: pane.s(7)
-                    color: pane.theme ? pane.theme.crust : "transparent"
+                    implicitWidth: comboLbl.implicitWidth + pane.s(14)
+                    implicitHeight: pane.s(24)
+                    radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
+                    color: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
                     PluginText {
+                        id: comboLbl
                         anchors.centerIn: parent
-                        text: "×"
-                        color: pane.theme ? pane.theme.red : "transparent"
-                        font.pixelSize: pane.s(14)
+                        textFormat: Text.PlainText
+                        text: bindCard.comboText
+                        color: pane.accent
+                        font.pixelSize: pane.s(11)
                         font.bold: true
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: pane.removeBind(bindCard.index)
-                    }
                 }
+            }
+
+            PluginIconButton {
+                icon: "󰏫"
+                size: Math.round(pane.s(30))
+                iconFontSize: Math.round(pane.s(14))
+                accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                textColor: pane.theme ? pane.theme.text : "transparent"
+                onClicked: pane.startEdit(bindCard.index)
+            }
+
+            PluginIconButton {
+                icon: "󰅖"
+                size: Math.round(pane.s(30))
+                iconFontSize: Math.round(pane.s(14))
+                accentColor: pane.theme ? (pane.editIndex === bindCard.index ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                textColor: pane.theme ? pane.theme.red : "transparent"
+                onClicked: pane.removeBind(bindCard.index)
             }
         }
     }
@@ -613,27 +511,19 @@ Column {
         width: pane.width
         height: pane.s(28)
         PluginText {
-            id: existHdr
             x: pane.s(4)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: pane.s(4)
             text: pane.tr("sec_existing_binds") + " (" + pane.existingBinds.length + ")"
             color: pane.theme ? pane.theme.subtext0 : "transparent"
-            font.pixelSize: pane.s(11)
+            font.pixelSize: pane.s(12)
             font.bold: true
-        }
-        Rectangle {
-            x: existHdr.x + existHdr.implicitWidth + pane.s(10)
-            width: Math.max(0, parent.width - x - pane.s(4))
-            height: 1
-            anchors.verticalCenter: existHdr.verticalCenter
-            color: pane.theme ? Qt.alpha(pane.theme.surface2, 0.4) : "transparent"
         }
     }
 
     Repeater {
         model: pane.existingBinds
-        Rectangle {
+        SettingsRow {
             id: exCard
             required property var modelData
             readonly property string info: modelData.detail ? (modelData.action + " · " + modelData.detail) : modelData.action
@@ -645,37 +535,30 @@ Column {
 
             visible: matchesSearch
             width: pane.width
-            height: matchesSearch ? pane.s(38) : 0
-            radius: pane.s(9)
-            color: pane.theme ? Qt.alpha(pane.theme.surface0, 0.55) : "transparent"
+            searchable: false
+            stackBelowWidth: 0
+            title: exCard.info
+            titleColor: pane.theme ? pane.theme.subtext0 : "transparent"
+            titlePixelSize: 12
+            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            borderWidth: 0
+            borderColor: "transparent"
+            verticalPadding: pane.s(8)
+            horizontalPadding: pane.s(12)
 
             Rectangle {
-                id: exBadge
-                x: pane.s(10)
-                anchors.verticalCenter: parent.verticalCenter
-                width: exComboLbl.implicitWidth + pane.s(14)
-                height: pane.s(22)
-                radius: pane.s(6)
-                color: pane.theme ? pane.theme.crust : "transparent"
+                implicitWidth: exComboLbl.implicitWidth + pane.s(14)
+                implicitHeight: pane.s(24)
+                radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
+                color: pane.theme ? pane.theme.surface1 : "transparent"
                 PluginText {
                     id: exComboLbl
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: exCard.modelData.combo || ""
-                    color: pane.theme ? pane.theme.subtext1 : "transparent"
-                    font.pixelSize: pane.s(10.5)
+                    color: pane.theme ? pane.theme.text : "transparent"
+                    font.pixelSize: pane.s(11)
                 }
-            }
-
-            PluginText {
-                x: exBadge.x + exBadge.width + pane.s(10)
-                width: Math.max(0, parent.width - x - pane.s(12))
-                anchors.verticalCenter: parent.verticalCenter
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: exCard.info
-                color: pane.theme ? pane.theme.subtext0 : "transparent"
-                font.pixelSize: pane.s(11.5)
             }
         }
     }

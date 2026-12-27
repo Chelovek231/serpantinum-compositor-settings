@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import qs.sdk
 
 Popup {
@@ -12,6 +13,16 @@ Popup {
     readonly property bool hasExecPerm: plugin ? plugin.permissions.has("exec") : false
     readonly property string compositor: (plugin && plugin.compositor) ? plugin.compositor.name : "unknown"
     readonly property string engine: decodeURIComponent(String(Qt.resolvedUrl("engine.py")).replace(/^file:\/\//, ""))
+
+    // Allow Main.qml to route Escape to cancel keybind recording instead of closing popup
+    readonly property bool handlesEscape: keybindsPane.recording
+    function handleEscape() {
+        if (keybindsPane.recording) {
+            keybindsPane.recording = false;
+            return true;
+        }
+        return false;
+    }
 
     property var supported: []
     property var values: ({})
@@ -30,6 +41,13 @@ Popup {
 
     readonly property int pendingCount: Object.keys(draft).length
     readonly property bool hasPending: pendingCount > 0
+
+    // Detect when any text field has focus so Tab moves between fields instead of switching categories
+    readonly property bool textInputFocused: {
+        if (searchBox.hasFocus || keybindsPane.hasInputFocus) return true;
+        const af = Window.activeFocusItem;
+        return af !== null && af !== undefined && typeof af.cursorVisible === "boolean";
+    }
 
     // ---- Smooth staged open & close animations (integrated with Main.qml startExit) ----
     property real introMain: 0
@@ -123,7 +141,6 @@ Popup {
                 hdr("sec_corners_opacity"),
                 num("radius", 0, 40, 1, "px"),
                 num("rounding_power", 1, 10, 0.25),
-                pick("corner_shape", ["smooth", "circular"]),
                 flag("no_radius_when_single"),
                 num("active_opacity", 0.1, 1, 0.05),
                 num("inactive_opacity", 0.1, 1, 0.05),
@@ -180,9 +197,9 @@ Popup {
                 flag("dwindle_smart_resizing"),
                 flag("dwindle_permanent_direction_override"),
                 num("dwindle_special_scale_factor", 0.1, 1, 0.05),
-                num("dwindle_split_width_multiplier", 0.1, 3, 0.1),
+                num("dwindle_split_width_multiplier", 0.2, 3, 0.1),
                 flag("dwindle_use_active_for_splits"),
-                num("dwindle_default_split_ratio", 0.1, 1.9, 0.05),
+                num("dwindle_default_split_ratio", 0.15, 1.85, 0.05),
                 pick("dwindle_split_bias", [{ value: 0, label: "opt_bias_current" }, { value: 1, label: "opt_bias_new" }]),
                 flag("dwindle_precise_mouse_move"),
                 flag("mango_dwindle_drop_simple_split"),
@@ -207,7 +224,7 @@ Popup {
                 num("mango_tag_num", 1, 20, 1),
 
                 hdr("sec_scrolling"),
-                num("scrolling_column_width", 0.1, 1, 0.05),
+                num("scrolling_column_width", 0.15, 1, 0.05),
                 flag("scrolling_fullscreen_on_one"),
                 pick("scrolling_focus_fit_method", [{ value: 0, label: "opt_center" }, { value: 1, label: "opt_fit" }]),
                 pick("scrolling_follow_focus", [{ value: 0, label: "opt_off" }, { value: 1, label: "opt_click_auto" }, { value: 2, label: "opt_always" }]),
@@ -257,7 +274,6 @@ Popup {
                 num("blur_popups_ignorealpha", 0, 1, 0.05),
                 flag("blur_input_methods"),
                 num("blur_input_methods_ignorealpha", 0, 1, 0.05),
-                flag("blur_include_title_bar"),
                 flag("blur_client_requests"),
 
                 hdr("sec_blur_color"),
@@ -283,7 +299,7 @@ Popup {
                 num("blur_haze_iridescence", 0, 1, 0.05),
                 num("blur_ripple_strength", 0, 32, 1),
                 num("blur_ripple_radius", 1, 1000, 10),
-                num("blur_ripple_duration", 0.05, 5, 0.05, "s"),
+                num("blur_ripple_duration", 0.1, 5, 0.1, "s"),
                 num("blur_water_strength", 0, 32, 1),
                 num("blur_water_speed", 0, 10, 0.1)
             ]
@@ -351,7 +367,6 @@ Popup {
                 num("mango_anim_dur_close", 0, 2000, 25, "ms"),
                 num("mango_anim_dur_move", 0, 2000, 25, "ms"),
                 num("mango_anim_dur_tag", 0, 2000, 25, "ms"),
-                num("mango_anim_dur_overview", 0, 2000, 25, "ms"),
                 num("mango_anim_dur_focus", 0, 2000, 25, "ms")
             ]
         },
@@ -549,7 +564,6 @@ Popup {
                 flag("cursor_hide_on_tablet"),
                 flag("cursor_no_warps"),
                 flag("warp_mouse_to_focus"),
-                flag("mango_cursor_open_warp"),
                 pick("sway_mouse_warping", ["output", "container", "none"]),
                 flag("cursor_persistent_warps"),
                 pick("cursor_warp_on_ws", [{ value: 0, label: "opt_off" }, { value: 1, label: "opt_on" }, { value: 2, label: "opt_force" }]),
@@ -789,10 +803,11 @@ Popup {
             error = tr("perm_exec_missing");
             return;
         }
-        const args = ["python3", engine, changes ? "set" : "get", compositor];
-        if (changes) args.push(JSON.stringify(changes));
+        const sent = changes ? JSON.parse(JSON.stringify(changes)) : null;
+        const args = ["python3", engine, sent ? "set" : "get", compositor];
+        if (sent) args.push(JSON.stringify(sent));
         busy = true;
-        if (changes) {
+        if (sent) {
             status = tr("busy");
             error = "";
         }
@@ -824,11 +839,23 @@ Popup {
             }
             loaded = true;
             error = reply.error || "";
-            if (changes && !reply.error) {
-                draft = ({});
+            if (sent && !reply.error) {
+                // Remove only keys that match what was sent; preserve edits made while Applying…
+                if (Object.prototype.hasOwnProperty.call(sent, "*")) {
+                    draft = ({});
+                } else {
+                    const remaining = Object.assign({}, draft);
+                    for (let k in sent) {
+                        if (Object.prototype.hasOwnProperty.call(remaining, k) &&
+                            JSON.stringify(remaining[k]) === JSON.stringify(sent[k])) {
+                            delete remaining[k];
+                        }
+                    }
+                    draft = remaining;
+                }
                 status = tr("saved");
                 fadeStatus.restart();
-            } else if (!changes) {
+            } else if (!sent) {
                 status = "";
             }
         });
@@ -859,25 +886,27 @@ Popup {
         _lastStepMs = now;
         if (searchQuery.length > 0) {
             searchQuery = "";
-            searchInput.text = "";
+            searchBox.text = "";
         }
         const n = visiblePages.length;
         page = (page + delta + n) % n;
         ensureTabVisible(page);
     }
 
+    readonly property bool tabNavEnabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording && !root.textInputFocused
+
     Keys.onTabPressed: event => {
-        if (!root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        if (!root.tabNavEnabled) return;
         root.stepPage((event.modifiers & Qt.ShiftModifier) ? -1 : 1);
         event.accepted = true;
     }
     Keys.onBacktabPressed: event => {
-        if (!root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        if (!root.tabNavEnabled) return;
         root.stepPage(-1);
         event.accepted = true;
     }
     Keys.onPressed: event => {
-        if (event.accepted || !root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        if (event.accepted || !root.tabNavEnabled) return;
         if (event.key === Qt.Key_Backtab) {
             root.stepPage(-1);
             event.accepted = true;
@@ -891,13 +920,13 @@ Popup {
 
     Shortcut {
         sequence: "Tab"
-        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
+        enabled: root.tabNavEnabled
         onActivated: root.stepPage(1)
         onActivatedAmbiguously: root.stepPage(1)
     }
     Shortcut {
         sequence: "Backtab"
-        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
+        enabled: root.tabNavEnabled
         onActivated: root.stepPage(-1)
         onActivatedAmbiguously: root.stepPage(-1)
     }
@@ -931,7 +960,6 @@ Popup {
         }
     }
 
-    // Smooth cross-fade when switching pages
     onPageChanged: {
         flick.contentY = 0;
         pageFadeAnim.restart();
@@ -947,17 +975,17 @@ Popup {
 
         PluginCard {
             anchors.fill: parent
-            baseColor: root.theme ? root.theme.base : "black"
+            baseColor: root.theme ? root.theme.base : "transparent"
 
-            // ---- Left Sidebar ----
+            // ---- Left Sidebar (surface0 on base) ----
             Rectangle {
                 id: side
                 x: root.s(14)
                 y: root.s(14)
                 width: root.s(196)
                 height: parent.height - root.s(28)
-                radius: root.s(14)
-                color: root.theme ? root.theme.mantle : "black"
+                radius: root.theme ? root.theme.borderRadius : root.s(14)
+                color: root.theme ? root.theme.surface0 : "transparent"
                 opacity: root.introSide
                 transform: Translate { x: -root.s(8) * (1 - root.introSide) }
 
@@ -975,7 +1003,7 @@ Popup {
                     width: compLabel.implicitWidth + root.s(14)
                     height: root.s(20)
                     radius: root.s(6)
-                    color: root.theme ? Qt.alpha(root.theme.mauve, 0.16) : "transparent"
+                    color: root.theme ? root.theme.surface1 : "transparent"
                     PluginText {
                         id: compLabel
                         anchors.centerIn: parent
@@ -987,13 +1015,12 @@ Popup {
                     }
                 }
 
-                // Scrollable category tabs
                 Flickable {
                     id: tabFlick
                     x: root.s(8)
                     y: root.s(72)
                     width: side.width - root.s(16)
-                    height: side.height - y - (reset.visible ? (reset.height + root.s(16)) : root.s(10))
+                    height: side.height - y - (resetBtn.visible ? (resetBtn.height + root.s(16)) : root.s(10))
                     contentHeight: root.visiblePages.length * root.s(40)
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
@@ -1007,8 +1034,8 @@ Popup {
                         y: root.page * root.s(40)
                         width: tabFlick.width
                         height: root.s(36)
-                        radius: root.s(10)
-                        color: root.theme ? root.theme.mauve : "violet"
+                        radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
+                        color: root.theme ? root.theme.mauve : "transparent"
                         visible: root.visiblePages.length > 0 && !root.isSearching
                         opacity: root.isSearching ? 0 : 1
                         Behavior on y { NumberAnimation { duration: 320; easing.type: Easing.OutQuint } }
@@ -1022,7 +1049,7 @@ Popup {
                             required property var modelData
                             required property int index
                             readonly property bool active: !root.isSearching && root.page === index
-                            readonly property color ink: !root.theme ? "white" : (active ? root.theme.crust : root.theme.text)
+                            readonly property color ink: !root.theme ? "transparent" : (active ? root.theme.crust : root.theme.text)
                             readonly property bool dirty: root.pageHasPending(modelData)
 
                             x: 0
@@ -1034,8 +1061,8 @@ Popup {
 
                             Rectangle {
                                 anchors.fill: parent
-                                radius: root.s(10)
-                                color: root.theme ? Qt.alpha(root.theme.surface1, (!tab.active && press.containsMouse) ? 0.7 : 0) : "transparent"
+                                radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
+                                color: root.theme ? ((!tab.active && press.containsMouse) ? root.theme.surface1 : "transparent") : "transparent"
                                 Behavior on color { ColorAnimation { duration: 150 } }
                             }
 
@@ -1060,7 +1087,6 @@ Popup {
                                 Behavior on color { ColorAnimation { duration: 180 } }
                             }
 
-                            // Pending dot on tab
                             Rectangle {
                                 anchors.right: parent.right
                                 anchors.rightMargin: root.s(9)
@@ -1082,42 +1108,33 @@ Popup {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     root.searchQuery = "";
+                                    searchBox.text = "";
                                     root.page = tab.index;
+                                    root.forceActiveFocus();
                                 }
                             }
                         }
                     }
                 }
 
-                // Reset all (needs a second press)
-                Rectangle {
-                    id: reset
+                // Reset all (SDK PluginButton, requires second click)
+                PluginButton {
+                    id: resetBtn
                     property bool armed: false
                     x: root.s(8)
                     y: parent.height - height - root.s(8)
                     width: parent.width - root.s(16)
-                    height: root.s(34)
-                    radius: root.s(10)
+                    implicitHeight: Math.round(root.s(34))
                     visible: root.changed.length > 0 || root.savedBinds.length > 0
-                    color: !root.theme ? "gray" : (armed ? root.theme.red : root.theme.surface0)
-                    Behavior on color { ColorAnimation { duration: 200 } }
-                    PluginText {
-                        anchors.centerIn: parent
-                        text: root.tr(reset.armed ? "again" : "reset")
-                        color: !root.theme ? "white" : (reset.armed ? root.theme.crust : root.theme.text)
-                        font.pixelSize: root.s(12)
+                    text: root.tr(armed ? "again" : "reset")
+                    accentColor: !root.theme ? "transparent" : (armed ? root.theme.red : root.theme.surface1)
+                    textColor: !root.theme ? "transparent" : (armed ? root.theme.crust : root.theme.text)
+                    onClicked: {
+                        if (!armed) { armed = true; disarm.restart(); return; }
+                        armed = false;
+                        root.call({ "*": null });
                     }
-                    Timer { id: disarm; interval: 2500; onTriggered: reset.armed = false }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (!reset.armed) { reset.armed = true; disarm.restart(); return; }
-                            reset.armed = false;
-                            root.draft = ({});
-                            root.call({ "*": null });
-                        }
-                    }
+                    Timer { id: disarm; interval: 2500; onTriggered: resetBtn.armed = false }
                 }
             }
 
@@ -1131,74 +1148,21 @@ Popup {
                 opacity: root.introContent
                 transform: Translate { y: root.s(10) * (1 - root.introContent) }
 
-                // Search bar
-                Rectangle {
+                // Search bar (SDK PluginInput, surface0 on popup base, no border)
+                PluginInput {
                     id: searchBox
                     x: 0
                     y: 0
                     width: parent.width
-                    height: root.s(36)
-                    radius: root.s(11)
-                    color: root.theme ? root.theme.mantle : "transparent"
-                    border.width: searchInput.activeFocus ? 1 : 0
-                    border.color: searchInput.activeFocus && root.theme ? root.theme.mauve : "transparent"
-                    Behavior on border.color { ColorAnimation { duration: 180 } }
-
-                    PluginIcon {
-                        x: root.s(12)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "󰍉"
-                        color: root.theme ? root.theme.subtext0 : "gray"
-                        font.pixelSize: root.s(14)
-                    }
-
-                    TextInput {
-                        id: searchInput
-                        x: root.s(34)
-                        width: parent.width - root.s(64)
-                        height: parent.height
-                        verticalAlignment: TextInput.AlignVCenter
-                        clip: true
-                        color: root.theme ? root.theme.text : "white"
-                        font.family: root.theme ? root.theme.fontFamily : ""
-                        font.pixelSize: root.s(12.5)
-                        selectByMouse: true
-                        text: root.searchQuery
-                        onTextEdited: root.searchQuery = text
-                    }
-
-                    PluginText {
-                        x: root.s(34)
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: !searchInput.text && !searchInput.activeFocus
-                        text: root.tr("search_placeholder")
-                        color: root.theme ? root.theme.subtext0 : "gray"
-                        font.pixelSize: root.s(12)
-                    }
-
-                    Rectangle {
-                        visible: root.searchQuery.length > 0
-                        anchors.right: parent.right
-                        anchors.rightMargin: root.s(8)
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: root.s(20)
-                        height: width
-                        radius: width / 2
-                        color: root.theme ? root.theme.surface1 : "transparent"
-                        PluginText {
-                            anchors.centerIn: parent
-                            text: "×"
-                            font.pixelSize: root.s(13)
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                root.searchQuery = "";
-                                searchInput.text = "";
-                            }
-                        }
-                    }
+                    implicitHeight: Math.round(root.s(36))
+                    plugin: root.plugin
+                    leadingIcon: "󰍉"
+                    showClearButton: true
+                    placeholderText: root.tr("search_placeholder")
+                    baseColor: root.theme ? root.theme.surface0 : "transparent"
+                    borderColor: "transparent"
+                    onTextEdited: t => root.searchQuery = t
+                    onCleared: root.searchQuery = ""
                 }
 
                 // Settings list or Keybinds editor
@@ -1264,29 +1228,32 @@ Popup {
 
                 PluginText {
                     anchors.centerIn: flick
-                    visible: root.loaded && root.visiblePages.length === 0 && !root.error
-                    text: root.tr("nosupport")
-                    color: root.theme ? root.theme.subtext0 : "gray"
+                    width: flick.width - root.s(32)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    visible: root.loaded && root.visiblePages.length === 0
+                    text: root.error ? root.error : root.tr("nosupport")
+                    color: root.error && root.theme ? root.theme.red : (root.theme ? root.theme.subtext0 : "transparent")
                 }
 
                 PluginText {
                     anchors.centerIn: flick
                     visible: root.loaded && root.visiblePages.length > 0 && root.isSearching && root.displayedRows.length === 0
                     text: root.tr("no_results")
-                    color: root.theme ? root.theme.subtext0 : "gray"
+                    color: root.theme ? root.theme.subtext0 : "transparent"
                 }
 
-                // ---- Bottom Action Bar (Status + Discard + Apply) ----
+                // ---- Bottom Action Bar (surface0 on base, SDK PluginButtons inside) ----
                 Rectangle {
                     id: footer
                     x: 0
                     y: parent.height - height
                     width: parent.width
-                    height: root.s(46)
-                    radius: root.s(12)
-                    color: root.theme ? root.theme.mantle : "transparent"
+                    height: root.s(48)
+                    radius: root.theme ? root.theme.borderRadius : root.s(12)
+                    color: root.theme ? root.theme.surface0 : "transparent"
 
-                    // Left status / error / pending counter
                     PluginText {
                         x: root.s(14)
                         anchors.verticalCenter: parent.verticalCenter
@@ -1319,79 +1286,29 @@ Popup {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: root.s(8)
 
-                        // Discard button
-                        Rectangle {
-                            id: discardBtn
+                        PluginButton {
                             visible: root.hasPending && !root.busy
-                            width: discardLbl.implicitWidth + root.s(22)
-                            height: root.s(32)
-                            radius: root.s(9)
-                            color: root.theme
-                                ? (discardArea.containsMouse ? root.theme.surface1 : root.theme.surface0)
-                                : "transparent"
-                            scale: discardArea.pressed ? 0.96 : 1
-                            Behavior on color { ColorAnimation { duration: 160 } }
-                            Behavior on scale { NumberAnimation { duration: 100 } }
-
-                            PluginText {
-                                id: discardLbl
-                                anchors.centerIn: parent
-                                text: root.tr("discard")
-                                color: root.theme ? root.theme.text : "transparent"
-                                font.pixelSize: root.s(12)
-                            }
-
-                            MouseArea {
-                                id: discardArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.discardDraft()
-                            }
+                            implicitHeight: Math.round(root.s(32))
+                            text: root.tr("discard")
+                            accentColor: root.theme ? root.theme.surface1 : "transparent"
+                            textColor: root.theme ? root.theme.text : "transparent"
+                            onClicked: root.discardDraft()
                         }
 
-                        // Apply Changes button
-                        Rectangle {
+                        PluginButton {
                             id: applyBtn
                             readonly property bool active: root.hasPending && !root.busy
-                            width: Math.max(root.s(118), applyLbl.implicitWidth + root.s(28))
-                            height: root.s(32)
-                            radius: root.s(9)
-                            color: {
-                                if (!root.theme) return "transparent";
-                                if (!active) return root.theme.surface0;
-                                return applyArea.containsMouse ? Qt.lighter(root.theme.mauve, 1.08) : root.theme.mauve;
+                            implicitHeight: Math.round(root.s(32))
+                            enabled: active
+                            opacity: active || root.busy ? 1.0 : 0.55
+                            text: {
+                                if (root.busy) return root.tr("busy");
+                                if (root.hasPending) return root.tr("apply") + " (" + root.pendingCount + ")";
+                                return root.tr("apply");
                             }
-                            opacity: active || root.busy ? 1 : 0.55
-                            scale: applyArea.pressed && active ? 0.96 : 1
-                            Behavior on color { ColorAnimation { duration: 180 } }
-                            Behavior on opacity { NumberAnimation { duration: 180 } }
-                            Behavior on scale { NumberAnimation { duration: 100 } }
-
-                            PluginText {
-                                id: applyLbl
-                                anchors.centerIn: parent
-                                text: {
-                                    if (root.busy) return root.tr("busy");
-                                    if (root.hasPending) return root.tr("apply") + " (" + root.pendingCount + ")";
-                                    return root.tr("apply");
-                                }
-                                color: applyBtn.active
-                                    ? (root.theme ? root.theme.crust : "black")
-                                    : (root.theme ? root.theme.subtext0 : "gray")
-                                font.pixelSize: root.s(12)
-                                font.bold: applyBtn.active
-                                Behavior on color { ColorAnimation { duration: 180 } }
-                            }
-
-                            MouseArea {
-                                id: applyArea
-                                anchors.fill: parent
-                                enabled: applyBtn.active
-                                hoverEnabled: true
-                                cursorShape: applyBtn.active ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: root.applyDraft()
-                            }
+                            accentColor: !root.theme ? "transparent" : (active ? root.theme.mauve : root.theme.surface1)
+                            textColor: !root.theme ? "transparent" : (active ? root.theme.crust : root.theme.subtext0)
+                            onClicked: root.applyDraft()
                         }
                     }
                 }
