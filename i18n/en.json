@@ -651,5 +651,23 @@
   "bact_ws_move": "Move to WS",
   "bact_overview": "Overview",
   "bact_reload": "Reload config",
-  "bact_exit": "Exit session"
+  "bact_exit": "Exit session",
+
+  "display": "Display",
+  "sec_mon_mode": "Resolution and refresh rate",
+  "sec_mon_layout": "Scale and orientation",
+  "sec_mon_custom": "Custom mode",
+  "mon_output": "Monitor",
+  "mon_aspect": "Aspect ratio",
+  "mon_aspect_desc": "Filter resolutions by proportion and select the best mode",
+  "mon_aspect_all": "All ratios",
+  "mon_resolution": "Resolution",
+  "mon_refresh": "Refresh rate",
+  "mon_scale": "Display scale",
+  "mon_rotation": "Rotation",
+  "mon_custom_toggle": "Custom resolution and Hz",
+  "mon_custom_desc": "Set arbitrary dimensions or refresh rate not listed in EDID",
+  "mon_width": "Width",
+  "mon_height": "Height",
+  "mon_reset": "Reset"
 }

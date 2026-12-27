@@ -31,6 +31,8 @@ Popup {
     property var savedBinds: []
     property var bindActions: []
     property var existingBinds: []
+    property var monitors: []
+    property var savedMonitors: ({})
     property var draft: ({})
     property bool busy: false
     property bool loaded: false
@@ -44,7 +46,7 @@ Popup {
 
     // Detect when any text field has focus so Tab moves between fields instead of switching categories
     readonly property bool textInputFocused: {
-        if (searchBox.hasFocus || keybindsPane.hasInputFocus) return true;
+        if (searchBox.hasFocus || keybindsPane.hasInputFocus || displayPane.hasInputFocus) return true;
         const af = Window.activeFocusItem;
         return af !== null && af !== undefined && typeof af.cursorVisible === "boolean";
     }
@@ -678,29 +680,35 @@ Popup {
             const p = pages[i];
             const filtered = filterPageRows(p.rows);
             if (filtered.some(r => r.type !== "header")) {
-                res.push({ key: p.key, icon: p.icon, rows: filtered, isKeybinds: false });
+                res.push({ key: p.key, icon: p.icon, rows: filtered, isKeybinds: false, isDisplay: false });
+            }
+            if (p.key === "look" && monitors.length > 0) {
+                res.push({ key: "display", icon: "󰍹", rows: [], isKeybinds: false, isDisplay: true });
             }
             if (p.key === "keyboard" && bindActions.length > 0) {
-                res.push({ key: "keybinds", icon: "󰌓", rows: [], isKeybinds: true });
+                res.push({ key: "keybinds", icon: "󰌓", rows: [], isKeybinds: true, isDisplay: false });
             }
         }
         return res;
     }
 
     readonly property bool onKeybindsPage: visiblePages.length > 0 && visiblePages[Math.min(page, visiblePages.length - 1)].isKeybinds === true
+    readonly property bool onDisplayPage: visiblePages.length > 0 && visiblePages[Math.min(page, visiblePages.length - 1)].isDisplay === true
     readonly property bool isSearching: searchQuery.trim().length > 0 && !onKeybindsPage
     readonly property var effectiveBinds: Object.prototype.hasOwnProperty.call(draft, "__binds") ? draft["__binds"] : savedBinds
+    readonly property var draftMonitors: Object.prototype.hasOwnProperty.call(draft, "__monitors") ? draft["__monitors"] : ({})
 
     readonly property var displayedRows: {
         if (!visiblePages.length || onKeybindsPage) return [];
         const q = searchQuery.trim().toLowerCase();
         if (!q) {
+            if (onDisplayPage) return [];
             return visiblePages[Math.min(page, visiblePages.length - 1)].rows;
         }
         const matches = [];
         for (let i = 0; i < visiblePages.length; i++) {
             const p = visiblePages[i];
-            if (p.isKeybinds) continue;
+            if (p.isKeybinds || p.isDisplay) continue;
             let addedPageHdr = false;
             for (let j = 0; j < p.rows.length; j++) {
                 const r = p.rows[j];
@@ -720,11 +728,63 @@ Popup {
 
     function pageHasPending(p) {
         if (p.isKeybinds) return Object.prototype.hasOwnProperty.call(draft, "__binds");
+        if (p.isDisplay) return Object.prototype.hasOwnProperty.call(draft, "__monitors");
         for (let i = 0; i < p.rows.length; i++) {
             const r = p.rows[i];
             if (r.type !== "header" && Object.prototype.hasOwnProperty.call(draft, r.key)) return true;
         }
         return false;
+    }
+
+    function monitorSame(a, b) {
+        if (!a || !b) return false;
+        return Math.round(Number(a.width || 0)) === Math.round(Number(b.width || 0))
+            && Math.round(Number(a.height || 0)) === Math.round(Number(b.height || 0))
+            && Math.abs(Number(a.refresh || 0) - Number(b.refresh || 0)) < 0.05
+            && Math.abs(Number(a.scale || 1) - Number(b.scale || 1)) < 0.005
+            && Math.round(Number(a.transform || 0)) === Math.round(Number(b.transform || 0));
+    }
+
+    function liveMonitorByName(name) {
+        for (let i = 0; i < monitors.length; i++) {
+            if (monitors[i].name === name) return monitors[i];
+        }
+        return null;
+    }
+
+    function stageMonitor(name, cfg) {
+        const next = Object.assign({}, draft);
+        const mons = Object.assign({}, next["__monitors"] || ({}));
+        const baseline = Object.prototype.hasOwnProperty.call(savedMonitors, name)
+            ? savedMonitors[name]
+            : liveMonitorByName(name);
+        if (baseline && monitorSame(cfg, baseline)) {
+            delete mons[name];
+        } else {
+            mons[name] = cfg;
+        }
+        if (Object.keys(mons).length > 0) next["__monitors"] = mons;
+        else delete next["__monitors"];
+        draft = next;
+        error = "";
+    }
+
+    function clearMonitor(name) {
+        const next = Object.assign({}, draft);
+        const mons = Object.assign({}, next["__monitors"] || ({}));
+        if (Object.prototype.hasOwnProperty.call(mons, name)) {
+            if (mons[name] !== null && Object.prototype.hasOwnProperty.call(savedMonitors, name)) {
+                mons[name] = null;
+            } else {
+                delete mons[name];
+            }
+        } else if (Object.prototype.hasOwnProperty.call(savedMonitors, name)) {
+            mons[name] = null;
+        }
+        if (Object.keys(mons).length > 0) next["__monitors"] = mons;
+        else delete next["__monitors"];
+        draft = next;
+        error = "";
     }
 
     function stageBinds(nextList) {
@@ -835,6 +895,8 @@ Popup {
                 savedBinds = reply.binds || [];
                 bindActions = reply.bind_actions || [];
                 existingBinds = reply.existing_binds || [];
+                monitors = reply.monitors || [];
+                savedMonitors = reply.saved_monitors || ({});
                 if (page >= visiblePages.length) page = 0;
             }
             loaded = true;
@@ -963,6 +1025,7 @@ Popup {
     onPageChanged: {
         settingsList.positionViewAtBeginning();
         keybindsPane.positionViewAtBeginning();
+        displayPane.positionViewAtBeginning();
     }
 
     Item {
@@ -1125,7 +1188,7 @@ Popup {
                     y: parent.height - height - root.s(8)
                     width: parent.width - root.s(16)
                     implicitHeight: Math.round(root.s(34))
-                    visible: root.changed.length > 0 || root.savedBinds.length > 0
+                    visible: root.changed.length > 0 || root.savedBinds.length > 0 || Object.keys(root.savedMonitors).length > 0
                     text: root.tr(armed ? "again" : "reset")
                     accentColor: !root.theme ? "transparent" : (armed ? root.theme.red : root.theme.surface1)
                     textColor: !root.theme ? "transparent" : (armed ? root.theme.crust : root.theme.text)
@@ -1168,7 +1231,7 @@ Popup {
                 // Virtualized settings ListView (only instantiates visible rows for instant tab switches)
                 ListView {
                     id: settingsList
-                    visible: !root.onKeybindsPage
+                    visible: (!root.onKeybindsPage && !root.onDisplayPage) || root.isSearching
                     x: 0
                     y: searchBox.height + root.s(10)
                     width: parent.width
@@ -1190,6 +1253,21 @@ Popup {
                         onEdited: v => root.stage(modelData.key, v)
                         onCleared: root.clearRow(modelData.key)
                     }
+                }
+
+                DisplayPane {
+                    id: displayPane
+                    visible: root.onDisplayPage && !root.isSearching
+                    x: 0
+                    y: searchBox.height + root.s(10)
+                    width: parent.width
+                    height: parent.height - y - footer.height - root.s(10)
+                    plugin: root.plugin
+                    monitors: root.monitors
+                    savedMonitors: root.savedMonitors
+                    draftMonitors: root.draftMonitors
+                    onMonitorEdited: (name, cfg) => root.stageMonitor(name, cfg)
+                    onMonitorCleared: name => root.clearMonitor(name)
                 }
 
                 KeybindsPane {

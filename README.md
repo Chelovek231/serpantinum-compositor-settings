@@ -4,7 +4,7 @@ Comprehensive visual settings panel for Wayland compositors supported by Serpant
 
 ## Features
 
-- **13 organized sections** covering Windows & Appearance, Layout (Dwindle / Master / Scrolling / Monocle / Stacking), Blur & Glass / Shader Variants, Effects & Shadows (Glow / Motion Blur / Wobble), Animations, Groups & Tabs, Overview & Workspaces, Keyboard, **Keybinds** (interactive shortcut recorder + custom binds editor + active config binds viewer), Mouse & Focus, Touchpad & Gestures, Cursor, and Render / XWayland / System.
+- **14 organized sections** covering Windows & Appearance, **Display & Monitors** (resolution, refresh rate, aspect ratio filter, custom mode, scale & rotation), Layout (Dwindle / Master / Scrolling / Monocle / Stacking), Blur & Glass / Shader Variants, Effects & Shadows (Glow / Motion Blur / Wobble), Animations, Groups & Tabs, Overview & Workspaces, Keyboard, **Keybinds** (interactive shortcut recorder + custom binds editor + active config binds viewer), Mouse & Focus, Touchpad & Gestures, Cursor, and Render / XWayland / System.
 - **Instant search** across all settings supported by the active compositor.
 - **Deferred batch apply**: edits stay in a draft state with visual indicators and apply in one reload via the **Apply** button (`Ctrl+S` / `Ctrl+Enter`) or revert via **Discard**.
 - **Safe config management**: writes only your overrides to `serpantinum-compositor.*` next to your main config and adds a single include/require line (backing up your original main config to `*.before-compositor-plugin`). Every write is validated before committing and rolled back automatically on error.
@@ -44,7 +44,7 @@ serpantinum plugin popup chelovek231.compositor-settings panel toggle
 
 ## Scope & limitations
 
-- Does not manage monitors (already in Serpantinum Settings) or custom window rules.
+- Does not manage custom window rules.
 - Available options depend on the active compositor and version (Hyprland dynamically detects supported options via `hyprctl descriptions -j`). Niri requires `25.11+`.
 - If your compositor config is read-only (e.g., managed directly by Nix without a writable include), changes cannot be saved.
 
