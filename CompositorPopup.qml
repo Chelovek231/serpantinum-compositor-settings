@@ -868,12 +868,7 @@ Popup {
         onActivated: root.stepPage(1)
     }
     Shortcut {
-        sequence: "Backtab"
-        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
-        onActivated: root.stepPage(-1)
-    }
-    Shortcut {
-        sequence: "Shift+Tab"
+        sequences: ["Backtab", "Shift+Tab"]
         enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
         onActivated: root.stepPage(-1)
     }
