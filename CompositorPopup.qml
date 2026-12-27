@@ -689,6 +689,9 @@ Popup {
         return out;
     }
 
+    readonly property bool hasMonitors: monitors.length > 0
+    readonly property bool hasBindActions: bindActions.length > 0
+
     readonly property var visiblePages: {
         const res = [];
         for (let i = 0; i < pages.length; i++) {
@@ -697,10 +700,10 @@ Popup {
             if (filtered.some(r => r.type !== "header")) {
                 res.push({ key: p.key, icon: p.icon, rows: filtered, isKeybinds: false, isDisplay: false });
             }
-            if (p.key === "look" && monitors.length > 0) {
+            if (p.key === "look" && hasMonitors) {
                 res.push({ key: "display", icon: "󰍹", rows: [], isKeybinds: false, isDisplay: true });
             }
-            if (p.key === "keyboard" && bindActions.length > 0) {
+            if (p.key === "keyboard" && hasBindActions) {
                 res.push({ key: "keybinds", icon: "󰌓", rows: [], isKeybinds: true, isDisplay: false });
             }
         }
@@ -903,14 +906,17 @@ Popup {
                 return;
             }
             if (reply.supported && reply.supported.length) {
-                supported = reply.supported;
+                // Avoid reassigning unchanged arrays so visiblePages / sidebar Repeater delegates are never torn down mid-click
+                if (JSON.stringify(reply.supported) !== JSON.stringify(supported)) supported = reply.supported;
                 values = reply.values || ({});
                 baseValues = reply.base_values || reply.values || ({});
                 changed = reply.changed || [];
                 savedBinds = reply.binds || [];
-                bindActions = reply.bind_actions || [];
+                const nextBindActions = reply.bind_actions || [];
+                if (JSON.stringify(nextBindActions) !== JSON.stringify(bindActions)) bindActions = nextBindActions;
                 existingBinds = reply.existing_binds || [];
-                monitors = reply.monitors || [];
+                const nextMonitors = reply.monitors || [];
+                if (JSON.stringify(nextMonitors) !== JSON.stringify(monitors)) monitors = nextMonitors;
                 savedMonitors = reply.saved_monitors || ({});
                 if (page >= visiblePages.length) page = 0;
             }
@@ -1035,6 +1041,7 @@ Popup {
             tabOpacity = 1.0;
             tabSlide = 0.0;
             root.forceActiveFocus();
+            Qt.callLater(() => { if (root.shown && !root.textInputFocused) root.forceActiveFocus(); });
             playIntro();
             if (!busy) call(null);
         } else {
@@ -1119,23 +1126,44 @@ Popup {
 
                 Flickable {
                     id: tabFlick
+                    property bool wheelScrolling: false
                     x: root.s(8)
                     y: root.s(72)
                     width: side.width - root.s(16)
                     height: side.height - y - (resetBtn.visible ? (resetBtn.height + root.s(16)) : root.s(10))
                     contentHeight: root.visiblePages.length * root.s(40)
                     clip: true
+                    interactive: false
                     boundsBehavior: Flickable.StopAtBounds
                     Behavior on contentY {
-                        enabled: !tabFlick.dragging && !tabFlick.flicking
-                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                        enabled: !sideVBar.pressed
+                        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                    }
+                    Timer {
+                        id: sideWheelHide
+                        interval: 700
+                        onTriggered: tabFlick.wheelScrolling = false
+                    }
+                    WheelHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: event => {
+                            const maxY = Math.max(0, tabFlick.contentHeight - tabFlick.height);
+                            if (maxY <= 0) return;
+                            const step = event.pixelDelta.y !== 0
+                                ? -event.pixelDelta.y
+                                : -(event.angleDelta.y / 120) * root.s(56);
+                            tabFlick.contentY = Math.max(0, Math.min(maxY, tabFlick.contentY + step));
+                            tabFlick.wheelScrolling = true;
+                            sideWheelHide.restart();
+                            event.accepted = true;
+                        }
                     }
                     ScrollBar.vertical: StyledScrollBar {
                         id: sideVBar
                         policy: ScrollBar.AsNeeded
                         barWidth: root.s(3)
                         barColor: root.theme ? root.theme.surface2 : "transparent"
-                        opacity: (tabFlick.moving || hovered || pressed) ? 1 : 0
+                        opacity: (tabFlick.wheelScrolling || hovered || pressed) ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
 
@@ -1166,60 +1194,67 @@ Popup {
                             y: index * root.s(40)
                             width: tabFlick.width - (sideVBar.size < 1.0 ? root.s(6) : 0)
                             height: root.s(36)
-                            scale: press.pressed ? 0.97 : 1
-                            Behavior on scale { NumberAnimation { duration: 100 } }
 
-                            Rectangle {
+                            // Scale only visuals, never the hit-test MouseArea
+                            Item {
                                 anchors.fill: parent
-                                radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
-                                color: root.theme ? ((!tab.active && press.containsMouse) ? root.theme.surface1 : "transparent") : "transparent"
-                                Behavior on color { ColorAnimation { duration: 150 } }
-                            }
+                                scale: press.pressed ? 0.97 : 1
+                                Behavior on scale { NumberAnimation { duration: 100 } }
 
-                            PluginIcon {
-                                x: root.s(11)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: tab.modelData.icon
-                                color: tab.ink
-                                font.pixelSize: root.s(15)
-                                Behavior on color { ColorAnimation { duration: 180 } }
-                            }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
+                                    color: root.theme ? ((!tab.active && press.containsMouse) ? root.theme.surface1 : "transparent") : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                }
 
-                            PluginText {
-                                x: root.s(36)
-                                width: parent.width - root.s(50)
-                                elide: Text.ElideRight
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: root.tr(tab.modelData.key)
-                                color: tab.ink
-                                font.pixelSize: root.s(12.5)
-                                font.bold: tab.active
-                                Behavior on color { ColorAnimation { duration: 180 } }
-                            }
+                                PluginIcon {
+                                    x: root.s(11)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: tab.modelData.icon
+                                    color: tab.ink
+                                    font.pixelSize: root.s(15)
+                                    Behavior on color { ColorAnimation { duration: 180 } }
+                                }
 
-                            Rectangle {
-                                anchors.right: parent.right
-                                anchors.rightMargin: root.s(9)
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: root.s(6)
-                                height: width
-                                radius: width / 2
-                                color: tab.active
-                                    ? (root.theme ? root.theme.crust : "transparent")
-                                    : (root.theme ? root.theme.peach : "transparent")
-                                scale: tab.dirty ? 1 : 0
-                                Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
+                                PluginText {
+                                    x: root.s(36)
+                                    width: parent.width - root.s(50)
+                                    elide: Text.ElideRight
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: root.tr(tab.modelData.key)
+                                    color: tab.ink
+                                    font.pixelSize: root.s(12.5)
+                                    font.bold: tab.active
+                                    Behavior on color { ColorAnimation { duration: 180 } }
+                                }
+
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: root.s(9)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: root.s(6)
+                                    height: width
+                                    radius: width / 2
+                                    color: tab.active
+                                        ? (root.theme ? root.theme.crust : "transparent")
+                                        : (root.theme ? root.theme.peach : "transparent")
+                                    scale: tab.dirty ? 1 : 0
+                                    Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
+                                }
                             }
 
                             MouseArea {
                                 id: press
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                preventStealing: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     root.searchQuery = "";
                                     searchBox.text = "";
                                     root.page = tab.index;
+                                    root.ensureTabVisible(tab.index);
                                     root.forceActiveFocus();
                                 }
                             }
