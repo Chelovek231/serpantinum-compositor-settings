@@ -91,7 +91,7 @@ Item {
             stackBelowWidth: 0
             title: row.spec ? row.tr(row.spec.key) : ""
             baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
-            hoverColor: row.theme ? row.theme.surface1 : "transparent"
+            hoverColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: row.s(10)

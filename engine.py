@@ -1446,15 +1446,18 @@ def detect_monitors(comp):
             r = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=3)
             if r.returncode == 0 and r.stdout.strip().startswith("["):
                 for m in json.loads(r.stdout):
+                    if m.get("disabled"):
+                        continue
                     raw_modes = []
                     for ms in m.get("availableModes") or []:
                         mm = re.match(r"(\d+)x(\d+)@([\d.]+)", str(ms))
                         if mm:
                             raw_modes.append((int(mm.group(1)), int(mm.group(2)), float(mm.group(3))))
                     w, h = int(m.get("width") or 0), int(m.get("height") or 0)
+                    if not (w and h):
+                        continue
                     hz = round(float(m.get("refreshRate") or 60.0), 2)
-                    if w and h:
-                        raw_modes.append((w, h, hz))
+                    raw_modes.append((w, h, hz))
                     monitors.append({
                         "name": str(m.get("name") or ""),
                         "width": w,
@@ -1482,6 +1485,8 @@ def detect_monitors(comp):
                         raw_modes.append((mw, mh, mhz))
                         if idx == cur_idx:
                             cur_w, cur_h, cur_hz = mw, mh, mhz
+                    if not (cur_w and cur_h):
+                        continue
                     logical = info.get("logical") or {}
                     monitors.append({
                         "name": str(name),
@@ -1508,9 +1513,10 @@ def detect_monitors(comp):
                         raw_modes.append((int(md.get("width") or 0), int(md.get("height") or 0), float(md.get("refresh") or 60000) / 1000.0))
                     cm = o.get("current_mode") or {}
                     w, h = int(cm.get("width") or 0), int(cm.get("height") or 0)
+                    if not (w and h):
+                        continue
                     hz = round(float(cm.get("refresh") or 60000) / 1000.0, 2)
-                    if w and h:
-                        raw_modes.append((w, h, hz))
+                    raw_modes.append((w, h, hz))
                     monitors.append({
                         "name": str(o.get("name") or ""),
                         "width": w,
@@ -1541,6 +1547,8 @@ def detect_monitors(comp):
                         raw_modes.append((mw, mh, mhz))
                         if md.get("current"):
                             cur_w, cur_h, cur_hz = mw, mh, mhz
+                    if not (cur_w and cur_h):
+                        continue
                     monitors.append({
                         "name": str(o.get("name") or ""),
                         "width": cur_w,

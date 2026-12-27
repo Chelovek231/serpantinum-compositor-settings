@@ -129,6 +129,12 @@ Flickable {
 
     readonly property string effectiveAspect: aspectLabel(effectiveCfg.width, effectiveCfg.height)
 
+    onEffectiveAspectChanged: {
+        if (aspectFilter !== "" && effectiveAspect !== aspectFilter) {
+            aspectFilter = "";
+        }
+    }
+
     // Unique aspect ratios from hardware modes (ordered from highest resolution down)
     readonly property var aspectValues: {
         const out = [""];
@@ -425,7 +431,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_resolution")
             baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+            hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: pane.s(10)
@@ -456,7 +462,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_refresh")
             baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+            hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: pane.s(10)
@@ -501,7 +507,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_scale")
             baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+            hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: pane.s(10)
@@ -564,7 +570,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_rotation")
             baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
-            hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
+            hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: pane.s(10)

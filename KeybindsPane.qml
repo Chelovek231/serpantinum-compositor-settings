@@ -311,7 +311,7 @@ ListView {
                             when: !keyInput.hasFocus
                             value: pane.editKey
                         }
-                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus
+                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus || wsNum.isEditing
                         onTextEdited: t => { pane.editKey = t; pane.formError = ""; }
                     }
 
@@ -364,19 +364,27 @@ ListView {
                             when: !cmdInput.hasFocus
                             value: pane.editArg
                         }
-                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus
+                        onHasFocusChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus || wsNum.isEditing
                         onTextEdited: t => { pane.editArg = t; pane.formError = ""; }
                         onCleared: pane.editArg = ""
                         onAccepted: pane.saveForm()
                     }
 
                     PluginNumber {
+                        id: wsNum
                         visible: pane.needsWs
                         plugin: pane.plugin
                         from: 1
                         to: 20
                         stepSize: 1
-                        value: pane.editWs
+                        baseColor: pane.theme ? pane.theme.surface1 : "transparent"
+                        buttonColor: pane.theme ? pane.theme.surface2 : "transparent"
+                        borderColor: "transparent"
+                        Binding on value {
+                            when: !wsNum.isEditing
+                            value: pane.editWs
+                        }
+                        onIsEditingChanged: pane.hasInputFocus = keyInput.hasFocus || cmdInput.hasFocus || wsNum.isEditing
                         onTriggered: pane.editWs = Math.round(value)
                     }
 

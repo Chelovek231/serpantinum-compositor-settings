@@ -923,8 +923,19 @@ Popup {
                 } else {
                     const remaining = Object.assign({}, draft);
                     for (let k in sent) {
-                        if (Object.prototype.hasOwnProperty.call(remaining, k) &&
-                            JSON.stringify(remaining[k]) === JSON.stringify(sent[k])) {
+                        if (!Object.prototype.hasOwnProperty.call(remaining, k)) continue;
+                        if (k === "__monitors" && typeof remaining[k] === "object" && remaining[k] !== null &&
+                            typeof sent[k] === "object" && sent[k] !== null) {
+                            const remMons = Object.assign({}, remaining[k]);
+                            for (let m in sent[k]) {
+                                if (Object.prototype.hasOwnProperty.call(remMons, m) &&
+                                    JSON.stringify(remMons[m]) === JSON.stringify(sent[k][m])) {
+                                    delete remMons[m];
+                                }
+                            }
+                            if (Object.keys(remMons).length > 0) remaining[k] = remMons;
+                            else delete remaining[k];
+                        } else if (JSON.stringify(remaining[k]) === JSON.stringify(sent[k])) {
                             delete remaining[k];
                         }
                     }
