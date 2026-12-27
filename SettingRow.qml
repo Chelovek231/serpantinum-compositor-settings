@@ -173,6 +173,7 @@ Item {
         id: sliderComp
         PluginSlider {
             id: sl
+            property real lastMovedVal: NaN
             plugin: row.plugin
             from: (row.spec && row.spec.min !== undefined) ? row.spec.min : 0
             to: (row.spec && row.spec.max !== undefined) ? row.spec.max : 100
@@ -181,15 +182,28 @@ Item {
             backgroundColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
             valueFormatter: v => row.formatSlider(v)
             Binding on value {
-                when: !sl.isDragging
+                when: !sl.isDragging && isNaN(sl.lastMovedVal)
                 value: row.known ? Number(row.value) : sl.from
             }
-            onIsDraggingChanged: row.sliderDragging = isDragging
+            onIsDraggingChanged: {
+                row.sliderDragging = isDragging;
+                if (isDragging) row.sliderDragVal = sl.dragPreview;
+            }
             onDragPreviewChanged: if (isDragging) row.sliderDragVal = dragPreview
             onMoved: val => {
-                if (!isDragging) row.edited(row.roundStep(val));
+                if (isDragging) {
+                    sl.lastMovedVal = val;
+                    row.sliderDragVal = val;
+                } else {
+                    sl.lastMovedVal = NaN;
+                    row.edited(row.roundStep(val));
+                }
             }
-            onDragFinished: row.edited(row.roundStep(sl.value))
+            onDragFinished: {
+                const target = isNaN(sl.lastMovedVal) ? sl.value : sl.lastMovedVal;
+                sl.lastMovedVal = NaN;
+                row.edited(row.roundStep(target));
+            }
         }
     }
 
