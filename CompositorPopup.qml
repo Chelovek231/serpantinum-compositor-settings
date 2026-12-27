@@ -3,6 +3,7 @@ import qs.sdk
 
 Popup {
     id: root
+    focus: true
 
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
@@ -849,8 +850,13 @@ Popup {
         }
     }
 
+    property double _lastStepMs: 0
+
     function stepPage(delta) {
         if (visiblePages.length < 2) return;
+        const now = Date.now();
+        if (now - _lastStepMs < 30) return;
+        _lastStepMs = now;
         if (searchQuery.length > 0) {
             searchQuery = "";
             searchInput.text = "";
@@ -858,6 +864,27 @@ Popup {
         const n = visiblePages.length;
         page = (page + delta + n) % n;
         ensureTabVisible(page);
+    }
+
+    Keys.onTabPressed: event => {
+        if (!root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        root.stepPage((event.modifiers & Qt.ShiftModifier) ? -1 : 1);
+        event.accepted = true;
+    }
+    Keys.onBacktabPressed: event => {
+        if (!root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        root.stepPage(-1);
+        event.accepted = true;
+    }
+    Keys.onPressed: event => {
+        if (event.accepted || !root.shown || root.visiblePages.length < 2 || keybindsPane.recording) return;
+        if (event.key === Qt.Key_Backtab) {
+            root.stepPage(-1);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Tab) {
+            root.stepPage((event.modifiers & Qt.ShiftModifier) ? -1 : 1);
+            event.accepted = true;
+        }
     }
 
     Timer { id: fadeStatus; interval: 2600; onTriggered: root.status = "" }
@@ -868,7 +895,7 @@ Popup {
         onActivated: root.stepPage(1)
     }
     Shortcut {
-        sequences: ["Backtab", "Shift+Tab"]
+        sequences: ["Backtab", "Shift+Tab", "Shift+Backtab"]
         enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
         onActivated: root.stepPage(-1)
     }
@@ -885,6 +912,7 @@ Popup {
 
     onShownChanged: {
         if (shown) {
+            root.forceActiveFocus();
             playIntro();
             if (!busy) call(null);
         } else {
@@ -895,6 +923,7 @@ Popup {
     onPluginChanged: if (shown && !busy) call(null)
     Component.onCompleted: {
         if (shown) {
+            root.forceActiveFocus();
             playIntro();
             if (!busy) call(null);
         }
