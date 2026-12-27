@@ -838,8 +838,45 @@ Popup {
         }
     }
 
+    function ensureTabVisible(idx) {
+        const itemY = idx * s(40);
+        const itemH = s(36);
+        const maxY = Math.max(0, tabFlick.contentHeight - tabFlick.height);
+        if (itemY < tabFlick.contentY) {
+            tabFlick.contentY = Math.max(0, itemY);
+        } else if (itemY + itemH > tabFlick.contentY + tabFlick.height) {
+            tabFlick.contentY = Math.min(maxY, itemY + itemH - tabFlick.height);
+        }
+    }
+
+    function stepPage(delta) {
+        if (visiblePages.length < 2) return;
+        if (searchQuery.length > 0) {
+            searchQuery = "";
+            searchInput.text = "";
+        }
+        const n = visiblePages.length;
+        page = (page + delta + n) % n;
+        ensureTabVisible(page);
+    }
+
     Timer { id: fadeStatus; interval: 2600; onTriggered: root.status = "" }
 
+    Shortcut {
+        sequence: "Tab"
+        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
+        onActivated: root.stepPage(1)
+    }
+    Shortcut {
+        sequence: "Backtab"
+        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
+        onActivated: root.stepPage(-1)
+    }
+    Shortcut {
+        sequence: "Shift+Tab"
+        enabled: root.shown && root.visiblePages.length > 1 && !keybindsPane.recording
+        onActivated: root.stepPage(-1)
+    }
     Shortcut {
         sequence: "Ctrl+S"
         enabled: root.shown && root.hasPending && !root.busy
@@ -934,6 +971,10 @@ Popup {
                     contentHeight: root.visiblePages.length * root.s(40)
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
+                    Behavior on contentY {
+                        enabled: !tabFlick.dragging && !tabFlick.flicking
+                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                    }
 
                     Rectangle {
                         x: 0
