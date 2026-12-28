@@ -1727,32 +1727,9 @@ def _iter_sway_binds(main, ours):
     text = _sway_expand_vars(gather(main, r"\s*include\s+(.+)", ours))
     depth = 0
     for raw_line in text.splitlines():
-        quote = None
-        clean_chars = []
-        i = 0
-        while i < len(raw_line):
-            ch = raw_line[i]
-            if quote:
-                clean_chars.append(ch)
-                if ch == "\\" and i + 1 < len(raw_line):
-                    clean_chars.append(raw_line[i + 1])
-                    i += 2
-                    continue
-                if ch == quote:
-                    quote = None
-                i += 1
-                continue
-            if ch in ('"', "'"):
-                quote = ch
-                clean_chars.append(ch)
-                i += 1
-                continue
-            if ch == "#":
-                break
-            clean_chars.append(ch)
-            i += 1
-        line = "".join(clean_chars).strip()
-        if not line:
+        # Sway only treats `#` as a comment at the start of a line (not mid-line like `nixpkgs#hello`)
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
             continue
         opens = closes = 0
         q2 = None
@@ -2178,7 +2155,7 @@ def render_binds(comp, binds, ours, main=None):
         emitted_unbinds = set()
         lines = []
 
-        def emit_unbindsym(norm_c, fb_combo=None, fb_locked=False):
+        def emit_unbindsym(norm_c):
             entries = sway_existing.get(norm_c)
             if entries:
                 for flist, raw_c in entries:
@@ -2187,12 +2164,6 @@ def render_binds(comp, binds, ours, main=None):
                     if cmd not in emitted_unbinds:
                         emitted_unbinds.add(cmd)
                         lines.append(cmd)
-            elif fb_combo:
-                fstr = " --locked" if fb_locked else ""
-                cmd = "unbindsym%s %s" % (fstr, fb_combo)
-                if cmd not in emitted_unbinds:
-                    emitted_unbinds.add(cmd)
-                    lines.append(cmd)
 
         for b in binds:
             combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
@@ -2225,7 +2196,7 @@ def render_binds(comp, binds, ours, main=None):
             rep = b.get("replaces")
             if isinstance(rep, dict) and rep.get("key"):
                 old_combo = "+".join([mod_map[m] for m in (rep.get("mods") or []) if m in mod_map] + [rep["key"]])
-                emit_unbindsym(_norm_bind_combo(old_combo), fb_combo=old_combo, fb_locked=bool(rep.get("locked", False)))
+                emit_unbindsym(_norm_bind_combo(old_combo))
             target_norm = _norm_bind_combo(combo)
             if target_norm in sway_existing:
                 emit_unbindsym(target_norm)
@@ -2813,14 +2784,45 @@ def niri_text(main, ours):
 
 
 def block(text, name):
-    """Body of the last `name { ... }` node, or None."""
+    """Body of the last `name { ... }` node, ignoring braces inside KDL strings and raw strings."""
     found = None
+    n = len(text)
     for m in re.finditer(r"(?<![\w-])" + re.escape(name) + r"\s*\{", text):
         depth, i = 1, m.end()
-        while i < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[i], 0)
+        while i < n and depth:
+            ch = text[i]
+            # KDL raw string: r"...", r#"..."#, #"..."#
+            if ch == "#" or (ch == "r" and i + 1 < n and text[i + 1] in ('"', "#")):
+                j = i + 1 if ch == "r" else i
+                hashes = 0
+                while j < n and text[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and text[j] == '"':
+                    delim = '"' + ("#" * hashes)
+                    end_raw = text.find(delim, j + 1)
+                    i = n if end_raw < 0 else end_raw + len(delim)
+                    continue
+            # Regular KDL quoted string: "..."
+            if ch == '"':
+                i += 1
+                while i < n:
+                    if text[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    if text[i] == '"':
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    found = text[m.end():i]
+                    break
             i += 1
-        found = text[m.end():i - 1]
     return found
 
 
