@@ -31,8 +31,11 @@ ListView {
     property bool editRepeat: false
     property bool editLocked: false
     property int editIndex: -1
+    property var editReplaces: null
+    property string editExistingCombo: ""
     property bool recording: false
     property string formError: ""
+    readonly property bool isEditingBind: editIndex >= 0 || editReplaces !== null
 
     spacing: s(6)
     clip: true
@@ -102,6 +105,8 @@ ListView {
         editRepeat = false;
         editLocked = false;
         editIndex = -1;
+        editReplaces = null;
+        editExistingCombo = "";
         recording = false;
         formError = "";
     }
@@ -117,6 +122,35 @@ ListView {
         editRepeat = !!b.repeat;
         editLocked = !!b.locked;
         editIndex = idx;
+        editReplaces = b.replaces ? { mods: (b.replaces.mods || []).slice(), key: b.replaces.key || "" } : null;
+        editExistingCombo = "";
+        recording = false;
+        formError = "";
+        pane.positionViewAtBeginning();
+    }
+
+    function startEditExisting(item) {
+        if (!item || !item.editable) return;
+        const targetNorm = allMods.filter(m => (item.mods || []).indexOf(m) >= 0).concat([item.key || ""]).join(" + ").toLowerCase();
+        // If already overridden in plugin binds, edit that entry in place instead of duplicating
+        for (let i = 0; i < binds.length; i++) {
+            const b = binds[i];
+            const bNorm = allMods.filter(m => (b.mods || []).indexOf(m) >= 0).concat([b.key || ""]).join(" + ").toLowerCase();
+            if (bNorm === targetNorm) {
+                startEdit(i);
+                return;
+            }
+        }
+        editMods = (item.mods || []).slice();
+        editKey = item.key || "";
+        editAction = item.edit_action || (bindActions.length ? bindActions[0] : "exec");
+        editArg = item.edit_arg || "";
+        editWs = (editAction === "ws_switch" || editAction === "ws_move") ? (parseInt(item.edit_arg, 10) || 1) : 1;
+        editRepeat = !!item.repeat;
+        editLocked = !!item.locked;
+        editIndex = -1;
+        editReplaces = { mods: (item.mods || []).slice(), key: item.key || "" };
+        editExistingCombo = item.combo || "";
         recording = false;
         formError = "";
         pane.positionViewAtBeginning();
@@ -139,17 +173,35 @@ ListView {
             argVal = String(Math.max(1, Math.min(20, Math.round(editWs))));
         }
         formError = "";
+        const normMods = allMods.filter(x => editMods.indexOf(x) >= 0);
         const entry = {
-            mods: allMods.filter(x => editMods.indexOf(x) >= 0),
+            mods: normMods,
             key: k,
             action: editAction,
             arg: argVal,
             repeat: editRepeat,
             locked: editLocked
         };
+        if (editReplaces && editReplaces.key) {
+            const repMods = allMods.filter(x => (editReplaces.mods || []).indexOf(x) >= 0);
+            if (repMods.join("+") !== normMods.join("+") || editReplaces.key.toLowerCase() !== k.toLowerCase()) {
+                entry.replaces = { mods: repMods, key: editReplaces.key };
+            }
+        }
         const next = binds.slice();
-        if (editIndex >= 0 && editIndex < next.length) next[editIndex] = entry;
-        else next.push(entry);
+        if (editIndex >= 0 && editIndex < next.length) {
+            next[editIndex] = entry;
+        } else {
+            const newNorm = normMods.concat([k]).join(" + ").toLowerCase();
+            let existingIdx = -1;
+            for (let i = 0; i < next.length; i++) {
+                const b = next[i];
+                const bNorm = allMods.filter(m => (b.mods || []).indexOf(m) >= 0).concat([b.key || ""]).join(" + ").toLowerCase();
+                if (bNorm === newNorm) { existingIdx = i; break; }
+            }
+            if (existingIdx >= 0) next[existingIdx] = entry;
+            else next.push(entry);
+        }
         pane.bindsEdited(next);
         resetForm();
     }
@@ -274,7 +326,7 @@ ListView {
                 spacing: pane.s(10)
 
                 PluginText {
-                    text: pane.tr(pane.editIndex >= 0 ? "bind_edit_title" : "bind_add_title")
+                    text: pane.tr(pane.isEditingBind ? "bind_edit_title" : "bind_add_title")
                     color: pane.theme ? pane.theme.subtext0 : "transparent"
                     font.pixelSize: pane.s(12)
                     font.bold: true
@@ -422,7 +474,7 @@ ListView {
                     Item { Layout.fillWidth: true }
 
                     PluginButton {
-                        visible: pane.editIndex >= 0
+                        visible: pane.isEditingBind
                         text: pane.tr("discard")
                         implicitHeight: Math.round(pane.s(32))
                         accentColor: pane.theme ? pane.theme.surface1 : "transparent"
@@ -431,7 +483,7 @@ ListView {
                     }
 
                     PluginButton {
-                        text: pane.tr(pane.editIndex >= 0 ? "bind_save_btn" : "bind_add_btn")
+                        text: pane.tr(pane.isEditingBind ? "bind_save_btn" : "bind_add_btn")
                         implicitHeight: Math.round(pane.s(32))
                         accentColor: pane.accent
                         textColor: pane.theme ? pane.theme.crust : "transparent"
@@ -574,13 +626,16 @@ ListView {
             return act + " · " + det;
         }
 
+        readonly property bool beingEdited: pane.editExistingCombo !== "" && pane.editExistingCombo === (exCard.modelData.combo || "")
+
         width: pane.contentW
         searchable: false
         stackBelowWidth: 0
         title: exCard.info
-        titleColor: pane.theme ? pane.theme.subtext0 : "transparent"
+        titleColor: pane.theme ? (exCard.beingEdited ? pane.theme.text : pane.theme.subtext0) : "transparent"
         titlePixelSize: 12
-        baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+        baseColor: pane.theme ? (exCard.beingEdited ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+        hoverColor: pane.theme ? (exCard.beingEdited ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
         borderWidth: 0
         borderColor: "transparent"
         verticalPadding: pane.s(8)
@@ -590,7 +645,7 @@ ListView {
             implicitWidth: exComboLbl.implicitWidth + pane.s(14)
             implicitHeight: pane.s(24)
             radius: pane.theme ? Math.min(pane.s(7), pane.theme.borderRadius) : pane.s(7)
-            color: pane.theme ? pane.theme.surface1 : "transparent"
+            color: pane.theme ? (exCard.beingEdited ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             PluginText {
                 id: exComboLbl
                 anchors.centerIn: parent
@@ -599,6 +654,16 @@ ListView {
                 color: pane.theme ? pane.theme.text : "transparent"
                 font.pixelSize: pane.s(11)
             }
+        }
+
+        PluginIconButton {
+            visible: exCard.modelData.editable === true
+            icon: "󰏫"
+            size: Math.round(pane.s(28))
+            iconFontSize: Math.round(pane.s(13))
+            accentColor: pane.theme ? (exCard.beingEdited ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+            textColor: pane.theme ? pane.theme.text : "transparent"
+            onClicked: pane.startEditExisting(exCard.modelData)
         }
     }
 }

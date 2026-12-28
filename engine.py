@@ -1136,14 +1136,23 @@ def clean_binds(comp, raw):
             arg = str(int(arg))
         else:
             arg = ""
-        cleaned.append({
+        entry = {
             "mods": mods,
             "key": key,
             "action": action,
             "arg": arg,
             "repeat": bool(item.get("repeat", False)),
             "locked": bool(item.get("locked", False)),
-        })
+        }
+        rep = item.get("replaces")
+        if isinstance(rep, dict):
+            r_mods_in = rep.get("mods") or []
+            r_key = str(rep.get("key") or "").strip()
+            if isinstance(r_mods_in, list) and re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", r_key):
+                r_mods = [m for m in BIND_MODS if m in r_mods_in]
+                if r_mods != mods or r_key.lower() != key.lower():
+                    entry["replaces"] = {"mods": r_mods, "key": r_key}
+        cleaned.append(entry)
     return cleaned
 
 
@@ -1413,6 +1422,92 @@ def hypr_lua_bind_details(main):
     return details
 
 
+def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=False):
+    """Map an active compositor bind to an editable plugin bind spec when supported."""
+    key = str(key or "").strip()
+    if not key or key.lower().startswith("mouse") or not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
+        return {}
+    allowed = set(BIND_ACTIONS.get(comp, ()))
+    norm_mods = [m for m in BIND_MODS if m in mods]
+    act = str(action or "").strip().lower()
+    det = str(detail or "").strip()
+    det_low = det.lower()
+    dir_map = {"left": "left", "l": "left", "right": "right", "r": "right", "up": "up", "u": "up", "down": "down", "d": "down"}
+
+    e_act, e_arg = "", ""
+    if act in ("exec_cmd", "exec", "spawn"):
+        cmd = det
+        if comp == "sway" and cmd.lower().startswith("exec "):
+            cmd = cmd[5:].strip()
+        if cmd and len(cmd) <= 240 and not any(ord(c) < 32 for c in cmd) and not (comp == "mango" and "," in cmd):
+            e_act, e_arg = "exec", cmd
+    elif act in ("close", "killactive", "kill", "killclient", "close-window"):
+        e_act = "close"
+    elif act in ("fullscreen", "togglefullscreen", "fullscreen-window"):
+        e_act = "fullscreen"
+    elif act in ("float", "togglefloating", "floating", "toggle-window-floating"):
+        e_act = "float"
+    elif act == "pin":
+        e_act = "pin"
+    elif act in ("focus", "movefocus", "focusdir"):
+        tok = det_low.split()[0] if det_low else ""
+        if tok in dir_map:
+            e_act = "focus_" + dir_map[tok]
+        elif det_low.startswith("workspace "):
+            ws = det_low.split()[-1]
+            if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+                e_act, e_arg = "ws_switch", str(int(ws))
+    elif act in ("move", "movewindow", "move_client"):
+        tok = det_low.split()[0] if det_low else ""
+        if tok in dir_map:
+            e_act = "move_" + dir_map[tok]
+    elif act in ("workspace", "view"):
+        ws = det_low.split(",")[0].split()[-1] if det_low else ""
+        if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+            e_act, e_arg = "ws_switch", str(int(ws))
+    elif act in ("movetoworkspace", "tag"):
+        ws = det_low.split(",")[0].split()[-1] if det_low else ""
+        if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+            e_act, e_arg = "ws_move", str(int(ws))
+    elif act in ("toggleworkspaceoverview", "toggle-overview"):
+        e_act = "overview"
+    elif act in ("reload", "reload_config"):
+        e_act = "reload"
+    elif act in ("exit", "quit"):
+        e_act = "exit"
+
+    if e_act and e_act in allowed:
+        return {
+            "editable": True,
+            "mods": norm_mods,
+            "key": key,
+            "edit_action": e_act,
+            "edit_arg": e_arg,
+            "repeat": bool(repeat),
+            "locked": bool(locked),
+        }
+    return {}
+
+
+def _split_combo_mods_key(combo):
+    mod_aliases = {
+        "super": "SUPER", "mod4": "SUPER", "mod": "SUPER", "meta": "SUPER", "logo": "SUPER",
+        "ctrl": "CTRL", "control": "CTRL",
+        "alt": "ALT", "mod1": "ALT",
+        "shift": "SHIFT",
+    }
+    parts = [p.strip() for p in re.split(r"\s*\+\s*", str(combo or "")) if p.strip()]
+    mods, keys = [], []
+    for p in parts:
+        m = mod_aliases.get(p.lower())
+        if m:
+            if m not in mods:
+                mods.append(m)
+        else:
+            keys.append(p)
+    return mods, (keys[-1] if keys else "")
+
+
 def existing_binds(comp, main, ours):
     out = []
     if comp == "hyprland":
@@ -1442,35 +1537,61 @@ def existing_binds(comp, main, ours):
                         disp = disp[14:-1]
                         if re.fullmatch(r"\d+", arg):
                             arg = lua_details.get(_norm_bind_combo(combo), "")
-                    if desc:
-                        arg = desc
-                    out.append({
+                    item = {
                         "combo": combo,
                         "action": disp,
-                        "detail": arg,
-                    })
+                        "detail": desc or arg,
+                    }
+                    item.update(_infer_editable_bind(
+                        comp, mods, key, disp, arg,
+                        repeat=bool(b.get("repeat")),
+                        locked=bool(b.get("locked")),
+                    ))
+                    out.append(item)
                 return out[:120]
         except Exception:
             pass
     elif comp == "sway":
         text = gather(main, r"\s*include\s+(.+)", ours)
-        for m in re.finditer(r"(?m)^\s*bindsym\s+(?:--\S+\s+)*(\S+)\s+(.+?)\s*$", text):
-            out.append({"combo": m.group(1), "action": m.group(2).split()[0], "detail": m.group(2)})
+        for m in re.finditer(r"(?m)^\s*bindsym\s+((?:--\S+\s+)*)(\S+)\s+(.+?)\s*$", text):
+            flags, combo, rhs = m.group(1), m.group(2), m.group(3)
+            act = rhs.split()[0]
+            mods, key = _split_combo_mods_key(combo)
+            item = {"combo": combo, "action": act, "detail": rhs}
+            item.update(_infer_editable_bind(comp, mods, key, act, rhs, locked="--locked" in flags))
+            out.append(item)
     elif comp == "mango":
         text = gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)
         for m in re.finditer(r"(?m)^\s*bind\s*=\s*([^,\n]+),([^,\n]+),([^,\n]+),?(.*)$", text):
-            mods = "" if m.group(1).strip().lower() == "none" else m.group(1).strip() + " + "
-            out.append({"combo": mods + m.group(2).strip(), "action": m.group(3).strip(), "detail": m.group(4).strip()})
+            mod_raw, key, act, det = m.group(1).strip(), m.group(2).strip(), m.group(3).strip(), m.group(4).strip()
+            combo = key if mod_raw.lower() == "none" else (mod_raw + " + " + key)
+            mods, k = _split_combo_mods_key(combo)
+            item = {"combo": combo, "action": act, "detail": det}
+            item.update(_infer_editable_bind(comp, mods, k, act, det))
+            out.append(item)
     elif comp == "niri":
         kb_blk = block(niri_text(main, ours), "binds") or ""
         for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_+]+)[^{]*\{\s*([^;}\n]+)", kb_blk):
-            out.append({"combo": m.group(1), "action": m.group(2).strip().rstrip(";"), "detail": ""})
+            combo, body = m.group(1), m.group(2).strip().rstrip(";")
+            mods, key = _split_combo_mods_key(combo)
+            act_tok = body.split()[0] if body else ""
+            det = ""
+            if act_tok == "spawn":
+                sp_args = re.findall(r'"([^"]*)"', body)
+                det = " ".join(sp_args)
+            item = {"combo": combo, "action": body, "detail": det}
+            item.update(_infer_editable_bind(comp, mods, key, act_tok, det))
+            out.append(item)
     elif comp == "umbriel":
         kb = toml_merged(main, ours).get("keybinds", {})
         if isinstance(kb, dict):
             for combo, val in kb.items():
                 act = val.get("action", "") if isinstance(val, dict) else str(val)
-                out.append({"combo": str(combo), "action": str(act), "detail": ""})
+                cmd = val.get("command", "") if isinstance(val, dict) else ""
+                mods, key = _split_combo_mods_key(combo)
+                item = {"combo": str(combo), "action": str(act), "detail": str(cmd)}
+                item.update(_infer_editable_bind(comp, mods, key, str(act), str(cmd)))
+                out.append(item)
     return out[:120]
 
 
@@ -1508,6 +1629,11 @@ def render_binds(comp, binds, ours):
                 if b["locked"]:
                     opts.append("locked = true")
                 combo_js = json.dumps(combo, ensure_ascii=False)
+                rep = b.get("replaces")
+                if isinstance(rep, dict) and rep.get("key"):
+                    old_combo = " + ".join((rep.get("mods") or []) + [rep["key"]])
+                    if old_combo.lower() != combo.lower():
+                        lines.append("hl.unbind(%s)" % json.dumps(old_combo, ensure_ascii=False))
                 lines.append("hl.unbind(%s)" % combo_js)
                 if opts:
                     lines.append("hl.bind(%s, %s, { %s })" % (combo_js, dsp, ", ".join(opts)))
@@ -1538,6 +1664,11 @@ def render_binds(comp, binds, ours):
                 "reload": "exec, hyprctl reload",
                 "exit": "exit,",
             }[act]
+            rep = b.get("replaces")
+            if isinstance(rep, dict) and rep.get("key"):
+                old_mods = " ".join(rep.get("mods") or [])
+                if old_mods != mods or rep["key"].lower() != b["key"].lower():
+                    lines.append("unbind = %s, %s" % (old_mods, rep["key"]))
             lines.append("unbind = %s, %s" % (mods, b["key"]))
             lines.append("%s = %s, %s, %s" % (kw, mods, b["key"], rhs))
         return "\n".join(lines) + "\n"
@@ -1594,6 +1725,11 @@ def render_binds(comp, binds, ours):
                 "reload": "reload",
                 "exit": "exit",
             }[act]
+            rep = b.get("replaces")
+            if isinstance(rep, dict) and rep.get("key"):
+                old_combo = "+".join([mod_map[m] for m in (rep.get("mods") or []) if m in mod_map] + [rep["key"]])
+                if old_combo.lower() != combo.lower():
+                    lines.append("unbindsym %s" % old_combo)
             lines.append("bindsym%s %s %s" % (flags, combo, rhs))
         return "\n".join(lines) + "\n"
 
