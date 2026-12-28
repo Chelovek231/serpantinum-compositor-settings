@@ -41,6 +41,8 @@ ListView {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     cacheBuffer: s(180)
+    keyNavigationEnabled: false
+    highlightFollowsCurrentItem: false
     readonly property real contentW: pane.width - (bindsVBar.size < 1.0 ? pane.s(12) : 0)
 
     ScrollBar.vertical: StyledScrollBar {
@@ -279,33 +281,6 @@ ListView {
         return "";
     }
 
-    Item {
-        id: keyCatcher
-        width: 0
-        height: 0
-        focus: pane.recording
-        Keys.onPressed: event => {
-            if (!pane.recording) return;
-            if (event.key === Qt.Key_Escape) {
-                pane.recording = false;
-                event.accepted = true;
-                return;
-            }
-            const name = pane.mapQtKey(event);
-            if (!name) return;
-            const mods = [];
-            if (event.modifiers & Qt.MetaModifier) mods.push("SUPER");
-            if (event.modifiers & Qt.ControlModifier) mods.push("CTRL");
-            if (event.modifiers & Qt.AltModifier) mods.push("ALT");
-            if (event.modifiers & Qt.ShiftModifier) mods.push("SHIFT");
-            if (mods.length > 0) pane.editMods = mods;
-            pane.editKey = name;
-            pane.recording = false;
-            pane.formError = "";
-            event.accepted = true;
-        }
-    }
-
     header: Column {
         width: pane.contentW
         spacing: pane.s(10)
@@ -379,6 +354,34 @@ ListView {
                         onClicked: {
                             pane.recording = !pane.recording;
                             if (pane.recording) keyCatcher.forceActiveFocus();
+                        }
+
+                        // Lives inside the Record button in header so focusing it never scrolls the ListView
+                        Item {
+                            id: keyCatcher
+                            width: 0
+                            height: 0
+                            focus: pane.recording
+                            Keys.onPressed: event => {
+                                if (!pane.recording) return;
+                                if (event.key === Qt.Key_Escape) {
+                                    pane.recording = false;
+                                    event.accepted = true;
+                                    return;
+                                }
+                                const name = pane.mapQtKey(event);
+                                if (!name) return;
+                                const mods = [];
+                                if (event.modifiers & Qt.MetaModifier) mods.push("SUPER");
+                                if (event.modifiers & Qt.ControlModifier) mods.push("CTRL");
+                                if (event.modifiers & Qt.AltModifier) mods.push("ALT");
+                                if (event.modifiers & Qt.ShiftModifier) mods.push("SHIFT");
+                                if (mods.length > 0) pane.editMods = mods;
+                                pane.editKey = name;
+                                pane.recording = false;
+                                pane.formError = "";
+                                event.accepted = true;
+                            }
                         }
                     }
                 }
