@@ -242,7 +242,6 @@
   "niri_anim_slowdown": "Animation slowdown factor",
   "umbriel_anim_duration": "Animation duration",
   "umbriel_anim_curve": "Animation curve",
-  "umbriel_anim_overview_duration": "Overview animation duration",
   "umbriel_anim_win_in_scale": "Window open scale",
   "umbriel_anim_win_out_scale": "Window close scale",
   "mango_layer_animations": "Layer surface animations",
@@ -659,9 +658,15 @@
   "mon_refresh": "Refresh rate",
   "mon_scale": "Display scale",
   "mon_rotation": "Rotation",
+  "mon_flip": "Flip horizontally",
   "mon_custom_toggle": "Custom resolution and Hz",
   "mon_custom_desc": "Set arbitrary dimensions or refresh rate not listed in EDID",
   "mon_width": "Width",
   "mon_height": "Height",
-  "mon_reset": "Reset"
+  "mon_reset": "Reset",
+  "mon_keep_prompt": "Keep display settings? Reverting in {s}s",
+  "mon_keep_btn": "Keep",
+  "mon_revert_btn": "Revert",
+  "mon_reverted": "Display settings reverted",
+  "open_tab": "Open"
 }

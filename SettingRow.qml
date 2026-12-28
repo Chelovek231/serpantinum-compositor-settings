@@ -14,6 +14,7 @@ Item {
     property bool pending: false
     signal edited(var value)
     signal cleared()
+    signal jumped()
 
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
@@ -73,19 +74,49 @@ Item {
         font.bold: true
     }
 
-    // ---- Only instantiate SettingsRow for actual settings (not headers) ----
+    // ---- Only instantiate SettingsRow for actual settings; separate slider vs non-slider so non-slider rows have no empty bottomContent strip ----
     Loader {
         id: rowLoader
         active: !row.isHeader && row.spec !== null
         width: row.width
-        sourceComponent: settingsRowComp
+        sourceComponent: (row.spec && row.spec.type === "slider") ? sliderRowComp : simpleRowComp
     }
 
     Component {
-        id: settingsRowComp
+        id: simpleRowComp
 
         SettingsRow {
-            id: settingsRow
+            width: row.width
+            searchable: false
+            stackBelowWidth: 0
+            title: row.spec ? row.tr(row.spec.key) : ""
+            baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
+            hoverColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            borderWidth: 0
+            borderColor: "transparent"
+            verticalPadding: row.s(10)
+            horizontalPadding: row.s(14)
+
+            titleBadge: row.showDot ? dotComp : null
+
+            Loader {
+                sourceComponent: {
+                    if (!row.spec) return null;
+                    if (row.spec.type === "switch") return switchComp;
+                    if (row.spec.type === "select") return selectComp;
+                    if (row.spec.type === "color") return colorComp;
+                    if (row.spec.type === "text") return textComp;
+                    if (row.spec.type === "jump") return jumpComp;
+                    return null;
+                }
+            }
+        }
+    }
+
+    Component {
+        id: sliderRowComp
+
+        SettingsRow {
             width: row.width
             searchable: false
             stackBelowWidth: 0
@@ -101,25 +132,26 @@ Item {
             titleBadge: row.showDot ? dotComp : null
 
             Loader {
-                id: rightControl
-                sourceComponent: {
-                    if (!row.spec) return null;
-                    if (row.spec.type === "switch") return switchComp;
-                    if (row.spec.type === "slider") return sliderReadoutComp;
-                    if (row.spec.type === "select") return selectComp;
-                    if (row.spec.type === "color") return colorComp;
-                    if (row.spec.type === "text") return textComp;
-                    return null;
-                }
+                sourceComponent: sliderReadoutComp
             }
 
             bottomContent: [
                 Loader {
-                    active: row.spec && row.spec.type === "slider"
                     Layout.fillWidth: true
                     sourceComponent: sliderComp
                 }
             ]
+        }
+    }
+
+    Component {
+        id: jumpComp
+        PluginButton {
+            text: row.tr("open_tab")
+            implicitHeight: Math.round(row.s(30))
+            accentColor: row.theme ? row.theme.surface1 : "transparent"
+            textColor: row.theme ? row.theme.text : "transparent"
+            onClicked: row.jumped()
         }
     }
 

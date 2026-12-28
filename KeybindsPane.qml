@@ -42,6 +42,7 @@ ListView {
 
     ScrollBar.vertical: StyledScrollBar {
         id: bindsVBar
+        visible: size < 1.0
         policy: ScrollBar.AsNeeded
         hoveredActive: true
         hoverEnabled: true

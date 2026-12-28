@@ -35,6 +35,7 @@ Flickable {
 
     ScrollBar.vertical: StyledScrollBar {
         id: displayVBar
+        visible: size < 1.0
         policy: ScrollBar.AsNeeded
         hoveredActive: true
         hoverEnabled: true
@@ -109,11 +110,13 @@ Flickable {
     readonly property bool showDot: isPending || isSaved
 
     readonly property var effectiveCfg: {
-        if (!currentMonitor) return { width: 1920, height: 1080, refresh: 60, scale: 1.0, transform: 0 };
+        if (!currentMonitor) return { width: 1920, height: 1080, refresh: 60, x: 0, y: 0, scale: 1.0, transform: 0 };
         const base = {
             width: Number(currentMonitor.width || 1920),
             height: Number(currentMonitor.height || 1080),
             refresh: Number(currentMonitor.refresh || 60),
+            x: currentMonitor.x !== undefined ? Number(currentMonitor.x) : 0,
+            y: currentMonitor.y !== undefined ? Number(currentMonitor.y) : 0,
             scale: Number(currentMonitor.scale || 1.0),
             transform: Number(currentMonitor.transform || 0)
         };
@@ -126,6 +129,9 @@ Flickable {
         }
         return base;
     }
+
+    readonly property int effectiveRotation: Math.max(0, Math.min(3, Math.round(effectiveCfg.transform || 0) % 4))
+    readonly property bool effectiveFlipped: Math.round(effectiveCfg.transform || 0) >= 4
 
     readonly property string effectiveAspect: aspectLabel(effectiveCfg.width, effectiveCfg.height)
 
@@ -197,7 +203,7 @@ Flickable {
         } else {
             let found = false;
             for (let j = 0; j < out.length; j++) {
-                if (Math.abs(out[j] - effectiveCfg.refresh) < 0.05) { found = true; break; }
+                if (Math.abs(out[j] - effectiveCfg.refresh) < 0.0005) { found = true; break; }
             }
             if (!found) out.push(effectiveCfg.refresh);
         }
@@ -212,7 +218,7 @@ Flickable {
             const d = Math.abs(refreshList[i] - effectiveCfg.refresh);
             if (d < bestDiff) { bestDiff = d; best = i; }
         }
-        return bestDiff < 0.1 ? best : 0;
+        return bestDiff < 0.002 ? best : 0;
     }
 
     readonly property var rotationLabels: ["0°", "90°", "180°", "270°"]
@@ -227,15 +233,32 @@ Flickable {
         if (monitors && selectedIndex >= monitors.length) selectedIndex = 0;
     }
 
+    function matchesHardwareMode(w, h, hz) {
+        const modes = (currentMonitor && currentMonitor.modes) ? currentMonitor.modes : [];
+        for (let i = 0; i < modes.length; i++) {
+            const m = modes[i];
+            if (m.width === w && m.height === h && Math.abs(m.refresh - hz) < 0.002) return true;
+        }
+        return false;
+    }
+
     function commitPatch(patch) {
         if (!monitorName) return;
+        const w = Math.round(patch.width !== undefined ? patch.width : effectiveCfg.width);
+        const h = Math.round(patch.height !== undefined ? patch.height : effectiveCfg.height);
+        const hz = Math.round((patch.refresh !== undefined ? patch.refresh : effectiveCfg.refresh) * 1000) / 1000;
         const next = {
-            width: Math.round(patch.width !== undefined ? patch.width : effectiveCfg.width),
-            height: Math.round(patch.height !== undefined ? patch.height : effectiveCfg.height),
-            refresh: Math.round((patch.refresh !== undefined ? patch.refresh : effectiveCfg.refresh) * 100) / 100,
+            width: w,
+            height: h,
+            refresh: hz,
+            x: Math.round(effectiveCfg.x || 0),
+            y: Math.round(effectiveCfg.y || 0),
             scale: Math.round((patch.scale !== undefined ? patch.scale : effectiveCfg.scale) * 100) / 100,
-            transform: Math.round(patch.transform !== undefined ? patch.transform : effectiveCfg.transform)
+            transform: Math.round(patch.transform !== undefined ? patch.transform : effectiveCfg.transform) % 8
         };
+        if (!matchesHardwareMode(w, h, hz)) {
+            next.custom = true;
+        }
         pane.monitorEdited(monitorName, next);
     }
 
@@ -580,14 +603,35 @@ Flickable {
                 plugin: pane.plugin
                 implicitWidth: Math.round(pane.s(150))
                 options: pane.rotationLabels
-                currentIndex: Math.max(0, Math.min(3, Math.round(pane.effectiveCfg.transform || 0)))
+                currentIndex: pane.effectiveRotation
                 baseColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
                 hoverColor: pane.theme ? pane.theme.surface2 : "transparent"
                 dropdownColor: pane.theme ? pane.theme.surface0 : "transparent"
                 borderColor: "transparent"
                 onSelected: idx => {
-                    if (idx >= 0 && idx <= 3) pane.commitPatch({ transform: idx });
+                    if (idx >= 0 && idx <= 3) pane.commitPatch({ transform: idx + (pane.effectiveFlipped ? 4 : 0) });
                 }
+            }
+        }
+
+        // ---- Flip horizontally ----
+        SettingsRow {
+            width: parent.width
+            searchable: false
+            stackBelowWidth: 0
+            title: pane.tr("mon_flip")
+            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+            borderWidth: 0
+            borderColor: "transparent"
+            verticalPadding: pane.s(10)
+            horizontalPadding: pane.s(14)
+
+            PluginSwitch {
+                plugin: pane.plugin
+                checked: pane.effectiveFlipped
+                baseColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
+                onToggled: val => pane.commitPatch({ transform: pane.effectiveRotation + (val ? 4 : 0) })
             }
         }
 
@@ -712,7 +756,7 @@ Flickable {
                 from: 24
                 to: 600
                 stepSize: 1
-                decimals: 2
+                decimals: 3
                 suffix: " Hz"
                 baseColor: pane.theme ? pane.theme.surface1 : "transparent"
                 buttonColor: pane.theme ? pane.theme.surface2 : "transparent"
@@ -722,7 +766,7 @@ Flickable {
                     value: pane.effectiveCfg.refresh
                 }
                 onIsEditingChanged: pane.hasInputFocus = customWidthNum.isEditing || customHeightNum.isEditing || customHzNum.isEditing
-                onTriggered: pane.commitPatch({ refresh: Math.round(value * 100) / 100 })
+                onTriggered: pane.commitPatch({ refresh: Math.round(value * 1000) / 1000 })
             }
         }
     }

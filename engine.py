@@ -143,7 +143,7 @@ KEYS = {
     # --- Blur & Glass ---
     "blur": (bool,),
     "blur_size": (int, 1, 40),
-    "blur_passes": (int, 1, 10),
+    "blur_passes": (int, 1, 8),
     "blur_variant": (int, 0, 10),
     "blur_new_optimizations": (bool,),
     "blur_ignore_opacity": (bool,),
@@ -217,7 +217,6 @@ KEYS = {
     "niri_anim_slowdown": (float, 0.1, 5.0),
     "umbriel_anim_duration": (int, 50, 1500),
     "umbriel_anim_curve": (str,),
-    "umbriel_anim_overview_duration": (int, 50, 1500),
     "umbriel_anim_win_in_scale": (float, 0.1, 1.0),
     "umbriel_anim_win_out_scale": (float, 0.1, 1.0),
     "mango_layer_animations": (bool,),
@@ -324,7 +323,7 @@ KEYS = {
     "mouse_left_handed": (bool,),
     "mouse_middle_emulation": (bool,),
     "scroll_factor": (float, 0.1, 10.0),
-    "scroll_method": ("enum", ("", "2fg", "edge", "on_button_down", "no_scroll")),
+    "scroll_method": ("enum", ("2fg", "edge", "on_button_down", "no_scroll")),
     "scroll_button": (int, 0, 300),
     "scroll_button_lock": (bool,),
     "input_rotation": (int, 0, 359),
@@ -1004,7 +1003,6 @@ UMBRIEL = {
     "animations": "animation.enabled",
     "umbriel_anim_duration": "animation.duration_ms",
     "umbriel_anim_curve": "animation.curve",
-    "umbriel_anim_overview_duration": "animation.overview.duration_ms",
     "umbriel_anim_win_in_scale": "animation.windows_in.scale",
     "umbriel_anim_win_out_scale": "animation.windows_out.scale",
     # Keyboard
@@ -1420,7 +1418,7 @@ def _dedup_modes(raw_modes):
     modes = []
     for w, h, hz in raw_modes:
         w, h = int(w), int(h)
-        hz = round(float(hz), 2)
+        hz = round(float(hz), 3)
         if w < 320 or h < 200 or hz < 24:
             continue
         sig = (w, h, hz)
@@ -1434,9 +1432,18 @@ def _dedup_modes(raw_modes):
 
 def _transform_to_int(t):
     if isinstance(t, int):
-        return t % 4
-    s = str(t or "").strip().lower()
-    return {"normal": 0, "0": 0, "90": 1, "1": 1, "180": 2, "2": 2, "270": 3, "3": 3}.get(s, 0)
+        return t % 8
+    s = re.sub(r"[\s_\-]+", "", str(t or "").strip().lower())
+    return {
+        "normal": 0, "0": 0,
+        "90": 1, "1": 1,
+        "180": 2, "2": 2,
+        "270": 3, "3": 3,
+        "flipped": 4, "4": 4,
+        "flipped90": 5, "5": 5,
+        "flipped180": 6, "6": 6,
+        "flipped270": 7, "7": 7,
+    }.get(s, 0)
 
 
 def detect_monitors(comp):
@@ -1456,13 +1463,15 @@ def detect_monitors(comp):
                     w, h = int(m.get("width") or 0), int(m.get("height") or 0)
                     if not (w and h):
                         continue
-                    hz = round(float(m.get("refreshRate") or 60.0), 2)
+                    hz = round(float(m.get("refreshRate") or 60.0), 3)
                     raw_modes.append((w, h, hz))
                     monitors.append({
                         "name": str(m.get("name") or ""),
                         "width": w,
                         "height": h,
                         "refresh": hz,
+                        "x": int(m.get("x") or 0),
+                        "y": int(m.get("y") or 0),
                         "scale": round(float(m.get("scale") or 1.0), 2),
                         "transform": _transform_to_int(m.get("transform", 0)),
                         "aspect": aspect_label(w, h),
@@ -1481,7 +1490,7 @@ def detect_monitors(comp):
                     cur_idx = info.get("current_mode")
                     for idx, md in enumerate(info.get("modes") or []):
                         mw, mh = int(md.get("width") or 0), int(md.get("height") or 0)
-                        mhz = round(float(md.get("refresh_rate") or 60000) / 1000.0, 2)
+                        mhz = round(float(md.get("refresh_rate") or 60000) / 1000.0, 3)
                         raw_modes.append((mw, mh, mhz))
                         if idx == cur_idx:
                             cur_w, cur_h, cur_hz = mw, mh, mhz
@@ -1493,6 +1502,8 @@ def detect_monitors(comp):
                         "width": cur_w,
                         "height": cur_h,
                         "refresh": cur_hz,
+                        "x": int(logical.get("x") or 0),
+                        "y": int(logical.get("y") or 0),
                         "scale": round(float(logical.get("scale") or 1.0), 2),
                         "transform": _transform_to_int(logical.get("transform", 0)),
                         "aspect": aspect_label(cur_w, cur_h),
@@ -1515,13 +1526,16 @@ def detect_monitors(comp):
                     w, h = int(cm.get("width") or 0), int(cm.get("height") or 0)
                     if not (w and h):
                         continue
-                    hz = round(float(cm.get("refresh") or 60000) / 1000.0, 2)
+                    hz = round(float(cm.get("refresh") or 60000) / 1000.0, 3)
                     raw_modes.append((w, h, hz))
+                    rect = o.get("rect") or {}
                     monitors.append({
                         "name": str(o.get("name") or ""),
                         "width": w,
                         "height": h,
                         "refresh": hz,
+                        "x": int(rect.get("x") or 0),
+                        "y": int(rect.get("y") or 0),
                         "scale": round(float(o.get("scale") or 1.0), 2),
                         "transform": _transform_to_int(o.get("transform", 0)),
                         "aspect": aspect_label(w, h),
@@ -1543,17 +1557,20 @@ def detect_monitors(comp):
                     cur_w, cur_h, cur_hz = 0, 0, 60.0
                     for md in o.get("modes") or []:
                         mw, mh = int(md.get("width") or 0), int(md.get("height") or 0)
-                        mhz = round(float(md.get("refresh") or 60.0), 2)
+                        mhz = round(float(md.get("refresh") or 60.0), 3)
                         raw_modes.append((mw, mh, mhz))
                         if md.get("current"):
                             cur_w, cur_h, cur_hz = mw, mh, mhz
                     if not (cur_w and cur_h):
                         continue
+                    pos = o.get("position") or {}
                     monitors.append({
                         "name": str(o.get("name") or ""),
                         "width": cur_w,
                         "height": cur_h,
                         "refresh": cur_hz,
+                        "x": int(pos.get("x") or 0),
+                        "y": int(pos.get("y") or 0),
                         "scale": round(float(o.get("scale") or 1.0), 2),
                         "transform": _transform_to_int(o.get("transform", 0)),
                         "aspect": aspect_label(cur_w, cur_h),
@@ -1572,58 +1589,173 @@ def clean_monitor_entry(name, item):
         raise ValueError("invalid monitor config")
     w = int(round(max(320, min(15360, float(item.get("width", 1920))))))
     h = int(round(max(200, min(8640, float(item.get("height", 1080))))))
-    hz = round(max(24.0, min(600.0, float(item.get("refresh", 60.0)))), 2)
+    hz = round(max(24.0, min(600.0, float(item.get("refresh", 60.0)))), 3)
     sc = round(max(0.5, min(4.0, float(item.get("scale", 1.0)))), 2)
-    tr = int(item.get("transform", 0)) % 4
-    return {"width": w, "height": h, "refresh": hz, "scale": sc, "transform": tr}
+    tr = int(item.get("transform", 0)) % 8
+    entry = {"width": w, "height": h, "refresh": hz, "scale": sc, "transform": tr}
+    if item.get("x") is not None and item.get("y") is not None:
+        entry["x"] = int(round(max(-65536, min(65536, float(item["x"])))))
+        entry["y"] = int(round(max(-65536, min(65536, float(item["y"])))))
+    if item.get("custom"):
+        entry["custom"] = True
+    return entry
 
 
-def render_monitors(comp, monitors, ours):
+def _gather_hypr_lua(path, skip, seen=None):
+    """Expand require(...) / dofile(...) in Hyprland Lua config, skipping our own file."""
+    seen = seen if seen is not None else set()
+    path = path.resolve()
+    if path in seen or path == skip.resolve():
+        return ""
+    seen.add(path)
+    out = []
+    for line in read(path).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("--"):
+            continue
+        m = re.search(r'\brequire\s*\(\s*["\']([^"\']+)["\']\s*\)', line)
+        if m:
+            rel = m.group(1).replace(".", "/")
+            for cand in (path.parent / (rel + ".lua"), path.parent / rel / "init.lua"):
+                if cand.exists():
+                    out.append(_gather_hypr_lua(cand, skip, seen))
+                    break
+            continue
+        m2 = re.search(r'\bdofile\s*\(\s*["\']([^"\']+)["\']\s*\)', line)
+        if m2:
+            target = Path(os.path.expandvars(os.path.expanduser(m2.group(1))))
+            cand = target if target.is_absolute() else (path.parent / target)
+            if cand.exists():
+                out.append(_gather_hypr_lua(cand, skip, seen))
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def hypr_existing_monitor_extras(main, ours, name):
+    """Extract extra monitor options (vrr, bitdepth, mirror, cm, etc.) from user's Hyprland config."""
+    skip_keys = {"output", "mode", "position", "scale", "transform", "disabled"}
+    if ours.suffix == ".lua":
+        text = _gather_hypr_lua(main, ours)
+        exact, fallback = [], []
+        for m in re.finditer(r"hl\.monitor\s*\(\s*\{", text):
+            depth, i = 1, m.end()
+            while i < len(text) and depth:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+            body = text[m.end():i - 1]
+            out_m = re.search(r'\boutput\s*=\s*["\']([^"\']*)["\']', body)
+            out_name = out_m.group(1) if out_m else ""
+            if out_name not in (name, ""):
+                continue
+            extras = []
+            for raw_line in body.splitlines():
+                line = re.sub(r"--.*$", "", raw_line).strip().rstrip(",").strip()
+                kv = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
+                if kv and kv.group(1) not in skip_keys:
+                    extras.append("%s = %s" % (kv.group(1), kv.group(2).strip()))
+            if out_name == name:
+                exact = extras
+            elif out_name == "" and not fallback:
+                fallback = extras
+        return exact or fallback
+
+    text = gather(main, r"\s*source\s*=\s*(.+)", ours)
+    exact, fallback = [], []
+    for raw_line in text.splitlines():
+        line = re.sub(r"#.*$", "", raw_line).strip()
+        m = re.match(r"^monitor\s*=\s*(.+)$", line)
+        if not m:
+            continue
+        parts = [p.strip() for p in m.group(1).split(",")]
+        if len(parts) < 4:
+            continue
+        out_name = parts[0]
+        if out_name not in (name, ""):
+            continue
+        extras = []
+        i = 4
+        while i + 1 < len(parts):
+            k, v = parts[i], parts[i + 1]
+            if k not in ("transform", "disable"):
+                extras.append((k, v))
+            i += 2
+        if out_name == name:
+            exact = extras
+        elif out_name == "" and not fallback:
+            fallback = extras
+    return exact or fallback
+
+
+def render_monitors(comp, monitors, main, ours):
     if not monitors:
         return ""
-    tr_names = {0: "normal", 1: "90", 2: "180", 3: "270"}
+    tr_names = {
+        0: "normal", 1: "90", 2: "180", 3: "270",
+        4: "flipped", 5: "flipped-90", 6: "flipped-180", 7: "flipped-270",
+    }
+
     def fmt_hz(hz):
-        r = round(float(hz), 2)
-        return str(int(round(r))) if abs(r - round(r)) < 0.005 else ("%.2f" % r).rstrip("0").rstrip(".")
+        r = round(float(hz), 3)
+        return str(int(round(r))) if abs(r - round(r)) < 0.0005 else ("%.3f" % r).rstrip("0").rstrip(".")
 
     if comp == "hyprland":
         if ours.suffix == ".lua":
             blocks = []
             for name, m in monitors.items():
+                pos = "%dx%d" % (m["x"], m["y"]) if ("x" in m and "y" in m) else "auto"
                 fields = [
                     "  output = %s," % json.dumps(name, ensure_ascii=False),
                     '  mode = "%dx%d@%s",' % (m["width"], m["height"], fmt_hz(m["refresh"])),
-                    '  position = "auto",',
+                    '  position = "%s",' % pos,
                     "  scale = %s," % m["scale"],
                 ]
                 if m["transform"]:
                     fields.append("  transform = %d," % m["transform"])
+                for extra in hypr_existing_monitor_extras(main, ours, name):
+                    fields.append("  %s," % extra)
                 blocks.append("hl.monitor({\n%s\n})" % "\n".join(fields))
             return "\n" + "\n".join(blocks) + "\n"
         lines = []
         for name, m in monitors.items():
-            line = "monitor = %s, %dx%d@%s, auto, %s" % (name, m["width"], m["height"], fmt_hz(m["refresh"]), m["scale"])
+            pos = "%dx%d" % (m["x"], m["y"]) if ("x" in m and "y" in m) else "auto"
+            line = "monitor = %s, %dx%d@%s, %s, %s" % (name, m["width"], m["height"], fmt_hz(m["refresh"]), pos, m["scale"])
             if m["transform"]:
                 line += ", transform, %d" % m["transform"]
+            for k, v in hypr_existing_monitor_extras(main, ours, name):
+                line += ", %s, %s" % (k, v)
             lines.append(line)
         return "\n".join(lines) + "\n"
 
     if comp == "mango":
         lines = []
         for name, m in monitors.items():
-            lines.append(
-                "monitor_rule=name:%s,width:%d,height:%d,refresh:%s,scale:%s,rr:%d"
-                % (name, m["width"], m["height"], fmt_hz(m["refresh"]), m["scale"], m["transform"])
-            )
+            parts = [
+                "name:%s" % name,
+                "width:%d" % m["width"],
+                "height:%d" % m["height"],
+                "refresh:%s" % fmt_hz(m["refresh"]),
+            ]
+            if "x" in m and "y" in m:
+                parts.append("x:%d" % m["x"])
+                parts.append("y:%d" % m["y"])
+            parts.append("scale:%s" % m["scale"])
+            parts.append("rr:%d" % m["transform"])
+            if m.get("custom"):
+                parts.append("custom:1")
+            lines.append("monitor_rule=" + ",".join(parts))
         return "\n".join(lines) + "\n"
 
     if comp == "sway":
         lines = []
         for name, m in monitors.items():
-            lines.append(
-                "output %s mode %dx%d@%sHz scale %s transform %s"
-                % (name, m["width"], m["height"], fmt_hz(m["refresh"]), m["scale"], tr_names[m["transform"]])
+            custom_flag = "--custom " if m.get("custom") else ""
+            line = "output %s mode %s%dx%d@%sHz scale %s transform %s" % (
+                name, custom_flag, m["width"], m["height"], fmt_hz(m["refresh"]), m["scale"], tr_names[m["transform"]]
             )
+            if "x" in m and "y" in m:
+                line += " pos %d %d" % (m["x"], m["y"])
+            lines.append(line)
         return "\n".join(lines) + "\n"
 
     if comp == "umbriel":
@@ -1634,6 +1766,8 @@ def render_monitors(comp, monitors, ours):
                 'mode = "%dx%d@%s"' % (m["width"], m["height"], fmt_hz(m["refresh"])),
                 "scale = %s" % m["scale"],
             ]
+            if "x" in m and "y" in m:
+                lines.append("position = [%d, %d]" % (m["x"], m["y"]))
             if m["transform"]:
                 lines.append('transform = "%s"' % tr_names[m["transform"]])
             blocks.append("\n".join(lines) + "\n")
@@ -1642,10 +1776,13 @@ def render_monitors(comp, monitors, ours):
     # Niri KDL
     blocks = []
     for name, m in monitors.items():
+        mode_prefix = "custom=true " if m.get("custom") else ""
         b_lines = [
-            '    mode "%dx%d@%.3f"' % (m["width"], m["height"], m["refresh"]),
+            '    mode %s"%dx%d@%.3f"' % (mode_prefix, m["width"], m["height"], m["refresh"]),
             "    scale %s" % m["scale"],
         ]
+        if "x" in m and "y" in m:
+            b_lines.append("    position x=%d y=%d" % (m["x"], m["y"]))
         if m["transform"]:
             b_lines.append('    transform "%s"' % tr_names[m["transform"]])
         blocks.append('output %s {\n%s\n}' % (json.dumps(name, ensure_ascii=False), "\n".join(b_lines)))
@@ -2091,7 +2228,7 @@ def render(comp, state, main, ours):
             for k, v in opts.items():
                 rv = val(k, v)
                 lines.append("%s = %s" % (HYPR[k], str(rv).lower() if isinstance(rv, bool) else rv))
-            return "\n".join(lines) + "\n" + render_monitors(comp, monitors, ours) + render_binds(comp, binds, ours)
+            return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
 
         tree = {}
         for k, v in opts.items():
@@ -2108,7 +2245,7 @@ def render(comp, state, main, ours):
             return json.dumps(x, ensure_ascii=False)
         head = "-- %s\n" % note
         cfg = ("hl.config(%s)\n" % lua(tree, "")) if tree else ""
-        return head + cfg + render_monitors(comp, monitors, ours) + render_binds(comp, binds, ours)
+        return head + cfg + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
 
     if comp == "mango":
         lines = ["# " + note]
@@ -2153,7 +2290,7 @@ def render(comp, state, main, ours):
             elif k == "cursor_inactive_timeout":
                 v = int(v) * 1000
             tables.setdefault(table, []).append("%s = %s" % (leaf, json.dumps(v, ensure_ascii=False)))
-        return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_monitors(comp, monitors, ours) + render_binds(comp, binds, ours)
+        return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
 
     # --- Niri KDL ---
     state = opts
@@ -2411,7 +2548,7 @@ def render(comp, state, main, ours):
         body += "".join("    %s {\n%s    }\n" % (s, "".join("        %s\n" % l for l in ls)) for s, ls in inputs)
         out.append("input {\n" + body + "}")
     if monitors:
-        out.append(render_monitors(comp, monitors, ours).rstrip("\n"))
+        out.append(render_monitors(comp, monitors, main, ours).rstrip("\n"))
     if binds:
         out.append(render_binds(comp, binds, ours).rstrip("\n"))
     return "\n".join(out) + "\n"
@@ -2525,6 +2662,80 @@ def umbriel_main_conflicts(main, state):
     return conflicts
 
 
+def monitor_conflicts(comp, main, ours, monitors):
+    """Niri and MangoWC use the first matching monitor block/rule, so an earlier entry in user config overrides our include."""
+    if not monitors:
+        return []
+    conflicts = []
+    if comp == "niri":
+        text = re.sub(r"/\*.*?\*/", "", niri_text(main, ours), flags=re.S)
+        for name in monitors:
+            if (re.search(r'(?<![\w-])output\s+"' + re.escape(name) + r'"\s*\{', text) or
+                    re.search(r"(?m)^\s*output\s+" + re.escape(name) + r"\s*\{", text)):
+                conflicts.append(name)
+    elif comp == "mango":
+        text = gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)
+        rules = []
+        for raw_line in text.splitlines():
+            line = re.sub(r"#.*$", "", raw_line).strip()
+            m = re.match(r"^monitor_rule\s*=\s*(.+)$", line)
+            if m:
+                rules.append(m.group(1).strip())
+        for name in monitors:
+            for rhs in rules:
+                nm = re.search(r"(?:^|,)\s*name\s*:\s*([^,\s]+)", rhs)
+                pat = nm.group(1).strip() if nm else rhs.split(",")[0].strip()
+                if not pat:
+                    continue
+                if pat == name:
+                    conflicts.append(name)
+                    break
+                try:
+                    if re.fullmatch(pat, name):
+                        conflicts.append(name)
+                        break
+                except re.error:
+                    pass
+    return conflicts
+
+
+def restore_live_monitors(comp, live_restore):
+    """Best-effort live fallback when reverting a monitor that had no prior rule in user config."""
+    if not live_restore:
+        return
+    tr_names = {
+        0: "normal", 1: "90", 2: "180", 3: "270",
+        4: "flipped", 5: "flipped-90", 6: "flipped-180", 7: "flipped-270",
+    }
+    for name, raw in live_restore.items():
+        try:
+            m = clean_monitor_entry(name, raw)
+        except Exception:
+            continue
+        r = round(float(m["refresh"]), 3)
+        hz_s = str(int(round(r))) if abs(r - round(r)) < 0.0005 else ("%.3f" % r).rstrip("0").rstrip(".")
+        if comp == "hyprland":
+            pos = "%dx%d" % (m["x"], m["y"]) if ("x" in m and "y" in m) else "auto"
+            val = "%s,%dx%d@%s,%s,%s,transform,%d" % (name, m["width"], m["height"], hz_s, pos, m["scale"], m["transform"])
+            run(["hyprctl", "keyword", "monitor", val])
+        elif comp == "sway":
+            args = ["swaymsg", "output", name, "mode", "%dx%d@%sHz" % (m["width"], m["height"], hz_s),
+                    "scale", str(m["scale"]), "transform", tr_names[m["transform"]]]
+            if "x" in m and "y" in m:
+                args += ["pos", str(m["x"]), str(m["y"])]
+            run(args)
+        elif comp == "niri":
+            run(["niri", "msg", "output", name, "mode", "%dx%d@%.3f" % (m["width"], m["height"], m["refresh"])])
+            run(["niri", "msg", "output", name, "scale", str(m["scale"])])
+            run(["niri", "msg", "output", name, "transform", tr_names[m["transform"]]])
+        elif shutil.which("wlr-randr"):
+            args = ["wlr-randr", "--output", name, "--mode", "%dx%d@%sHz" % (m["width"], m["height"], hz_s),
+                    "--scale", str(m["scale"]), "--transform", tr_names[m["transform"]]]
+            if "x" in m and "y" in m:
+                args += ["--pos", "%d,%d" % (m["x"], m["y"])]
+            run(args)
+
+
 def apply(comp, changes, hypr_desc=None):
     main, ours = paths(comp)
     if not main.exists():
@@ -2532,9 +2743,13 @@ def apply(comp, changes, hypr_desc=None):
     allowed = set(supported_for(comp, hypr_desc))
     state_file = ours.parent / (NAME + "-state.json")
     state = json.loads(read(state_file) or "{}")
+    live_restore = {}
     for key, value in changes.items():
         if key == "*":
             state = {}
+        elif key == "__revert_live":
+            if isinstance(value, dict):
+                live_restore = value
         elif key == "__binds":
             cleaned = clean_binds(comp, value)
             if cleaned:
@@ -2570,6 +2785,14 @@ def apply(comp, changes, hypr_desc=None):
                 "Umbriel applies %s after includes; remove or edit directly there: %s"
                 % (main.name, ", ".join(conflicts))
             )
+    if comp in ("niri", "mango") and state.get("__monitors"):
+        m_conflicts = monitor_conflicts(comp, main, ours, state["__monitors"])
+        if m_conflicts:
+            kind = "output block" if comp == "niri" else "monitor_rule"
+            raise RuntimeError(
+                "%s uses the first matching %s; remove or comment out existing %s for: %s"
+                % (comp, kind, kind, ", ".join(m_conflicts))
+            )
     old = {p: (p.read_text() if p.exists() else None) for p in (main, ours, state_file)}
     backup = main.with_name(main.name + ".before-compositor-plugin")
     try:
@@ -2583,6 +2806,8 @@ def apply(comp, changes, hypr_desc=None):
         error = verify(comp, main, state)
         if error:
             raise RuntimeError(error)
+        if live_restore:
+            restore_live_monitors(comp, live_restore)
     except Exception:
         for p, text in old.items():
             if text is None:

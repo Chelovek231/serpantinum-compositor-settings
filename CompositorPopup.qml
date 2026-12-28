@@ -16,11 +16,15 @@ Popup {
     readonly property string compositor: (plugin && plugin.compositor) ? plugin.compositor.name : "unknown"
     readonly property string engine: decodeURIComponent(String(Qt.resolvedUrl("engine.py")).replace(/^file:\/\//, ""))
 
-    // Allow Main.qml to route Escape to cancel keybind recording instead of closing popup
-    readonly property bool handlesEscape: keybindsPane.recording
+    // Allow Main.qml to route Escape to cancel keybind recording or revert unconfirmed display mode
+    readonly property bool handlesEscape: keybindsPane.recording || root.revertActive
     function handleEscape() {
         if (keybindsPane.recording) {
             keybindsPane.recording = false;
+            return true;
+        }
+        if (root.revertActive) {
+            root.revertMonitors();
             return true;
         }
         return false;
@@ -42,6 +46,12 @@ Popup {
     property string error: ""
     property int page: 0
     property string searchQuery: ""
+
+    // 15-second safety confirmation after applying display mode changes
+    property bool revertActive: false
+    property int revertSeconds: 0
+    property var revertMonitorsPayload: null
+    property var revertLivePayload: null
 
     readonly property int pendingCount: Object.keys(draft).length
     readonly property bool hasPending: pendingCount > 0
@@ -279,7 +289,7 @@ Popup {
                 hdr("sec_blur_core"),
                 flag("blur"),
                 num("blur_size", 1, 40, 1),
-                num("blur_passes", 1, 10, 1),
+                num("blur_passes", 1, 8, 1),
                 num("blur_variant", 0, 10, 1),
                 flag("blur_new_optimizations"),
                 flag("blur_ignore_opacity"),
@@ -367,7 +377,6 @@ Popup {
                 num("niri_anim_slowdown", 0.1, 5, 0.1),
                 num("umbriel_anim_duration", 50, 1500, 25, "ms"),
                 words("umbriel_anim_curve"),
-                num("umbriel_anim_overview_duration", 50, 1500, 25, "ms"),
                 num("umbriel_anim_win_in_scale", 0.1, 1, 0.05),
                 num("umbriel_anim_win_out_scale", 0.1, 1, 0.05),
 
@@ -496,7 +505,7 @@ Popup {
                 flag("mouse_left_handed"),
                 flag("mouse_middle_emulation"),
                 num("scroll_factor", 0.1, 10, 0.1),
-                pick("scroll_method", [{ value: "", label: "opt_default" }, { value: "2fg", label: "opt_2fg" }, { value: "edge", label: "opt_edge" }, { value: "on_button_down", label: "opt_button" }, { value: "no_scroll", label: "opt_off" }]),
+                pick("scroll_method", [{ value: "2fg", label: "opt_2fg" }, { value: "edge", label: "opt_edge" }, { value: "on_button_down", label: "opt_button" }, { value: "no_scroll", label: "opt_off" }]),
                 num("scroll_button", 0, 300, 1),
                 flag("scroll_button_lock"),
                 num("input_rotation", 0, 359, 5, "°"),
@@ -716,6 +725,29 @@ Popup {
     readonly property var effectiveBinds: Object.prototype.hasOwnProperty.call(draft, "__binds") ? draft["__binds"] : savedBinds
     readonly property var draftMonitors: Object.prototype.hasOwnProperty.call(draft, "__monitors") ? draft["__monitors"] : ({})
 
+    readonly property var displaySearchEntries: [
+        { key: "mon_resolution", kw: "resolution monitor display screen width height размер разрешение монитор экран" },
+        { key: "mon_refresh", kw: "refresh rate hz fps frequency частота герцовка обновление" },
+        { key: "mon_aspect", kw: "aspect ratio proportion 16:9 16:10 4:3 21:9 соотношение сторон пропорция" },
+        { key: "mon_scale", kw: "scale dpi hidpi zoom масштаб экран" },
+        { key: "mon_rotation", kw: "rotation transform orientation portrait landscape поворот ориентация" },
+        { key: "mon_flip", kw: "flip mirror horizontal отразить зеркало" },
+        { key: "mon_custom_toggle", kw: "custom mode resolution hz edid свой пользовательский режим" }
+    ]
+
+    function jumpToPageKey(targetKey) {
+        searchQuery = "";
+        searchBox.text = "";
+        for (let i = 0; i < visiblePages.length; i++) {
+            if (visiblePages[i].key === targetKey) {
+                page = i;
+                ensureTabVisible(i);
+                break;
+            }
+        }
+        root.forceActiveFocus();
+    }
+
     readonly property var displayedRows: {
         if (!visiblePages.length || onKeybindsPage) return [];
         const q = searchQuery.trim().toLowerCase();
@@ -726,7 +758,23 @@ Popup {
         const matches = [];
         for (let i = 0; i < visiblePages.length; i++) {
             const p = visiblePages[i];
-            if (p.isKeybinds || p.isDisplay) continue;
+            if (p.isKeybinds) continue;
+            if (p.isDisplay) {
+                let addedDispHdr = false;
+                const tabMatch = tr("display").toLowerCase().indexOf(q) >= 0 || "display".indexOf(q) >= 0;
+                for (let d = 0; d < displaySearchEntries.length; d++) {
+                    const e = displaySearchEntries[d];
+                    const lbl = tr(e.key).toLowerCase();
+                    if (tabMatch || lbl.indexOf(q) >= 0 || e.kw.indexOf(q) >= 0) {
+                        if (!addedDispHdr) {
+                            matches.push({ key: "display", type: "header" });
+                            addedDispHdr = true;
+                        }
+                        matches.push({ key: e.key, type: "jump", targetKey: "display" });
+                    }
+                }
+                continue;
+            }
             let addedPageHdr = false;
             for (let j = 0; j < p.rows.length; j++) {
                 const r = p.rows[j];
@@ -758,9 +806,10 @@ Popup {
         if (!a || !b) return false;
         return Math.round(Number(a.width || 0)) === Math.round(Number(b.width || 0))
             && Math.round(Number(a.height || 0)) === Math.round(Number(b.height || 0))
-            && Math.abs(Number(a.refresh || 0) - Number(b.refresh || 0)) < 0.05
+            && Math.abs(Number(a.refresh || 0) - Number(b.refresh || 0)) < 0.0005
             && Math.abs(Number(a.scale || 1) - Number(b.scale || 1)) < 0.005
-            && Math.round(Number(a.transform || 0)) === Math.round(Number(b.transform || 0));
+            && (Math.round(Number(a.transform || 0)) % 8) === (Math.round(Number(b.transform || 0)) % 8)
+            && Boolean(a.custom) === Boolean(b.custom);
     }
 
     function liveMonitorByName(name) {
@@ -862,12 +911,39 @@ Popup {
         error = "";
     }
 
-    function applyDraft() {
-        if (busy || !hasPending) return;
-        call(Object.assign({}, draft));
+    function keepMonitors() {
+        revertTimer.stop();
+        revertActive = false;
+        revertSeconds = 0;
+        revertMonitorsPayload = null;
+        revertLivePayload = null;
+        status = tr("saved");
+        fadeStatus.restart();
     }
 
-    function call(changes) {
+    function revertMonitors() {
+        revertTimer.stop();
+        const monPayload = revertMonitorsPayload;
+        const livePayload = revertLivePayload;
+        revertActive = false;
+        revertSeconds = 0;
+        revertMonitorsPayload = null;
+        revertLivePayload = null;
+        if (!monPayload) return;
+        const changes = { "__monitors": monPayload };
+        if (livePayload && Object.keys(livePayload).length > 0) {
+            changes["__revert_live"] = livePayload;
+        }
+        call(changes, true);
+    }
+
+    function applyDraft() {
+        if (busy || !hasPending) return;
+        if (revertActive) keepMonitors();
+        call(Object.assign({}, draft), false);
+    }
+
+    function call(changes, isRevert) {
         if (!plugin) return;
         if (!hasCompositorPerm) {
             loaded = true;
@@ -882,6 +958,35 @@ Popup {
             return;
         }
         const sent = changes ? JSON.parse(JSON.stringify(changes)) : null;
+
+        // Snapshot prior monitor state before applying monitor changes so we can auto-revert in 15s
+        let pendingRevertMons = null;
+        let pendingRevertLive = null;
+        if (sent && !isRevert && sent["__monitors"] && typeof sent["__monitors"] === "object") {
+            let hasNonNull = false;
+            const prevState = ({});
+            const prevLive = ({});
+            for (let mn in sent["__monitors"]) {
+                if (sent["__monitors"][mn] !== null) hasNonNull = true;
+                if (Object.prototype.hasOwnProperty.call(savedMonitors, mn)) {
+                    prevState[mn] = JSON.parse(JSON.stringify(savedMonitors[mn]));
+                } else {
+                    prevState[mn] = null;
+                    const lm = liveMonitorByName(mn);
+                    if (lm) {
+                        prevLive[mn] = {
+                            width: lm.width, height: lm.height, refresh: lm.refresh,
+                            x: lm.x, y: lm.y, scale: lm.scale, transform: lm.transform
+                        };
+                    }
+                }
+            }
+            if (hasNonNull) {
+                pendingRevertMons = prevState;
+                pendingRevertLive = prevLive;
+            }
+        }
+
         const args = ["python3", engine, sent ? "set" : "get", compositor];
         if (sent) args.push(JSON.stringify(sent));
         busy = true;
@@ -926,7 +1031,9 @@ Popup {
                 // Remove only keys that match what was sent; preserve edits made while Applying…
                 if (Object.prototype.hasOwnProperty.call(sent, "*")) {
                     draft = ({});
-                } else {
+                    revertTimer.stop();
+                    revertActive = false;
+                } else if (!isRevert) {
                     const remaining = Object.assign({}, draft);
                     for (let k in sent) {
                         if (!Object.prototype.hasOwnProperty.call(remaining, k)) continue;
@@ -947,8 +1054,20 @@ Popup {
                     }
                     draft = remaining;
                 }
-                status = tr("saved");
-                fadeStatus.restart();
+                if (isRevert) {
+                    status = tr("mon_reverted");
+                    fadeStatus.restart();
+                } else if (pendingRevertMons) {
+                    revertMonitorsPayload = pendingRevertMons;
+                    revertLivePayload = pendingRevertLive;
+                    revertSeconds = 15;
+                    revertActive = true;
+                    revertTimer.restart();
+                    status = "";
+                } else {
+                    status = tr("saved");
+                    fadeStatus.restart();
+                }
             } else if (!sent) {
                 status = "";
             }
@@ -1012,6 +1131,19 @@ Popup {
 
     Timer { id: fadeStatus; interval: 2600; onTriggered: root.status = "" }
 
+    Timer {
+        id: revertTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            if (root.revertSeconds <= 1) {
+                root.revertMonitors();
+            } else {
+                root.revertSeconds -= 1;
+            }
+        }
+    }
+
     Shortcut {
         sequence: "Tab"
         enabled: root.tabNavEnabled
@@ -1026,12 +1158,12 @@ Popup {
     }
     Shortcut {
         sequence: "Ctrl+S"
-        enabled: root.shown && root.hasPending && !root.busy
+        enabled: root.shown && root.hasPending && !root.busy && !root.revertActive
         onActivated: root.applyDraft()
     }
     Shortcut {
         sequence: "Ctrl+Return"
-        enabled: root.shown && root.hasPending && !root.busy
+        enabled: root.shown && root.hasPending && !root.busy && !root.revertActive
         onActivated: root.applyDraft()
     }
 
@@ -1160,6 +1292,7 @@ Popup {
                     }
                     ScrollBar.vertical: StyledScrollBar {
                         id: sideVBar
+                        visible: size < 1.0
                         policy: ScrollBar.AsNeeded
                         barWidth: root.s(3)
                         barColor: root.theme ? root.theme.surface2 : "transparent"
@@ -1340,6 +1473,7 @@ Popup {
                             model: root.displayedRows
                             ScrollBar.vertical: StyledScrollBar {
                                 id: settingsVBar
+                                visible: size < 1.0
                                 policy: ScrollBar.AsNeeded
                                 hoveredActive: true
                                 hoverEnabled: true
@@ -1356,11 +1490,12 @@ Popup {
                                 width: settingsList.width - (settingsVBar.size < 1.0 ? root.s(12) : 0)
                                 plugin: root.plugin
                                 spec: modelData
-                                value: modelData.type === "header" ? undefined : root.effectiveValue(modelData.key)
-                                changed: modelData.type === "header" ? false : root.isRowChanged(modelData.key)
-                                pending: modelData.type === "header" ? false : root.isRowPending(modelData.key)
+                                value: (modelData.type === "header" || modelData.type === "jump") ? undefined : root.effectiveValue(modelData.key)
+                                changed: (modelData.type === "header" || modelData.type === "jump") ? false : root.isRowChanged(modelData.key)
+                                pending: (modelData.type === "header" || modelData.type === "jump") ? false : root.isRowPending(modelData.key)
                                 onEdited: v => root.stage(modelData.key, v)
                                 onCleared: root.clearRow(modelData.key)
+                                onJumped: if (modelData.targetKey) root.jumpToPageKey(modelData.targetKey)
                             }
                         }
 
@@ -1409,7 +1544,7 @@ Popup {
                     }
                 }
 
-                // ---- Bottom Action Bar (surface0 on base, SDK PluginButtons inside) ----
+                // ---- Bottom Action Bar (surface0 on base, switches to Keep/Revert prompt for 15s after display change) ----
                 Rectangle {
                     id: footer
                     x: 0
@@ -1417,7 +1552,8 @@ Popup {
                     width: parent.width
                     height: root.s(48)
                     radius: root.theme ? root.theme.borderRadius : root.s(12)
-                    color: root.theme ? root.theme.surface0 : "transparent"
+                    color: root.theme ? (root.revertActive ? root.theme.surface1 : root.theme.surface0) : "transparent"
+                    Behavior on color { ColorAnimation { duration: 180 } }
 
                     PluginText {
                         x: root.s(14)
@@ -1426,6 +1562,7 @@ Popup {
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                         text: {
+                            if (root.revertActive) return root.tr("mon_keep_prompt").replace("{s}", String(root.revertSeconds));
                             if (root.error) return root.tr("failed") + ": " + root.error.replace(/\s+/g, " ");
                             if (root.busy) return root.tr("busy");
                             if (root.hasPending) return root.tr("pending_changes").replace("{n}", String(root.pendingCount));
@@ -1433,12 +1570,14 @@ Popup {
                         }
                         color: {
                             if (!root.theme) return "transparent";
+                            if (root.revertActive) return root.theme.peach;
                             if (root.error) return root.theme.red;
                             if (root.busy) return root.theme.subtext0;
                             if (root.hasPending) return root.theme.peach;
                             return root.theme.green;
                         }
                         font.pixelSize: root.s(11.5)
+                        font.bold: root.revertActive
                         opacity: text ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 200 } }
                         Behavior on color { ColorAnimation { duration: 180 } }
@@ -1452,7 +1591,25 @@ Popup {
                         spacing: root.s(8)
 
                         PluginButton {
-                            visible: root.hasPending && !root.busy
+                            visible: root.revertActive && !root.busy
+                            implicitHeight: Math.round(root.s(32))
+                            text: root.tr("mon_revert_btn")
+                            accentColor: root.theme ? root.theme.surface2 : "transparent"
+                            textColor: root.theme ? root.theme.text : "transparent"
+                            onClicked: root.revertMonitors()
+                        }
+
+                        PluginButton {
+                            visible: root.revertActive && !root.busy
+                            implicitHeight: Math.round(root.s(32))
+                            text: root.tr("mon_keep_btn")
+                            accentColor: root.theme ? root.theme.mauve : "transparent"
+                            textColor: root.theme ? root.theme.crust : "transparent"
+                            onClicked: root.keepMonitors()
+                        }
+
+                        PluginButton {
+                            visible: !root.revertActive && root.hasPending && !root.busy
                             implicitHeight: Math.round(root.s(32))
                             text: root.tr("discard")
                             accentColor: root.theme ? root.theme.surface1 : "transparent"
@@ -1462,6 +1619,7 @@ Popup {
 
                         PluginButton {
                             id: applyBtn
+                            visible: !root.revertActive
                             readonly property bool active: root.hasPending && !root.busy
                             implicitHeight: Math.round(root.s(32))
                             enabled: active
