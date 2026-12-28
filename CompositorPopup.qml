@@ -35,6 +35,7 @@ Popup {
     property var changed: []
     property var savedBinds: []
     property var bindActions: []
+    property bool canUnbind: true
     property var existingBinds: []
     property var monitors: []
     property var savedMonitors: ({})
@@ -1042,6 +1043,7 @@ Popup {
                 savedBinds = reply.binds || [];
                 const nextBindActions = reply.bind_actions || [];
                 if (JSON.stringify(nextBindActions) !== JSON.stringify(bindActions)) bindActions = nextBindActions;
+                if (reply.can_unbind !== undefined) canUnbind = !!reply.can_unbind;
                 existingBinds = reply.existing_binds || [];
                 const nextMonitors = reply.monitors || [];
                 if (JSON.stringify(nextMonitors) !== JSON.stringify(monitors)) monitors = nextMonitors;
@@ -1643,6 +1645,7 @@ Popup {
                             plugin: root.plugin
                             binds: root.effectiveBinds
                             bindActions: root.bindActions
+                            canUnbind: root.canUnbind
                             existingBinds: root.existingBinds
                             searchQuery: root.searchQuery
                             pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")
@@ -1669,7 +1672,7 @@ Popup {
                     }
                 }
 
-                // ---- Bottom Action Bar (surface0 on base, switches to Keep/Revert prompt for 15s after display change) ----
+                // ---- Bottom Action Bar (surface0 on base, SDK PluginButtons inside) ----
                 Rectangle {
                     id: footer
                     x: 0
@@ -1677,8 +1680,7 @@ Popup {
                     width: parent.width
                     height: root.s(48)
                     radius: root.theme ? root.theme.borderRadius : root.s(12)
-                    color: root.theme ? (root.revertActive ? root.theme.surface1 : root.theme.surface0) : "transparent"
-                    Behavior on color { ColorAnimation { duration: 180 } }
+                    color: root.theme ? root.theme.surface0 : "transparent"
 
                     PluginText {
                         x: root.s(14)
@@ -1687,7 +1689,6 @@ Popup {
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                         text: {
-                            if (root.revertActive) return root.tr("mon_keep_prompt").replace("{s}", String(root.revertSeconds));
                             if (root.error) return root.tr("failed") + ": " + root.error.replace(/\s+/g, " ");
                             if (root.busy) return root.tr("busy");
                             if (root.hasPending) return root.tr("pending_changes").replace("{n}", String(root.pendingCount));
@@ -1695,14 +1696,12 @@ Popup {
                         }
                         color: {
                             if (!root.theme) return "transparent";
-                            if (root.revertActive) return root.theme.peach;
                             if (root.error) return root.theme.red;
                             if (root.busy) return root.theme.subtext0;
                             if (root.hasPending) return root.theme.peach;
                             return root.theme.green;
                         }
                         font.pixelSize: root.s(11.5)
-                        font.bold: root.revertActive
                         opacity: text ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 200 } }
                         Behavior on color { ColorAnimation { duration: 180 } }
@@ -1716,25 +1715,7 @@ Popup {
                         spacing: root.s(8)
 
                         PluginButton {
-                            visible: root.revertActive && !root.busy
-                            implicitHeight: Math.round(root.s(32))
-                            text: root.tr("mon_revert_btn")
-                            accentColor: root.theme ? root.theme.surface2 : "transparent"
-                            textColor: root.theme ? root.theme.text : "transparent"
-                            onClicked: root.revertMonitors()
-                        }
-
-                        PluginButton {
-                            visible: root.revertActive && !root.busy
-                            implicitHeight: Math.round(root.s(32))
-                            text: root.tr("mon_keep_btn")
-                            accentColor: root.theme ? root.theme.mauve : "transparent"
-                            textColor: root.theme ? root.theme.crust : "transparent"
-                            onClicked: root.keepMonitors()
-                        }
-
-                        PluginButton {
-                            visible: !root.revertActive && root.hasPending && !root.busy
+                            visible: root.hasPending && !root.busy && !root.revertActive
                             implicitHeight: Math.round(root.s(32))
                             text: root.tr("discard")
                             accentColor: root.theme ? root.theme.surface1 : "transparent"
@@ -1744,8 +1725,7 @@ Popup {
 
                         PluginButton {
                             id: applyBtn
-                            visible: !root.revertActive
-                            readonly property bool active: root.hasPending && !root.busy
+                            readonly property bool active: root.hasPending && !root.busy && !root.revertActive
                             implicitHeight: Math.round(root.s(32))
                             enabled: active
                             opacity: active || root.busy ? 1.0 : 0.55

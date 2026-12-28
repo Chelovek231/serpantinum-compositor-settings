@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1097,7 +1098,7 @@ _BASE_BIND_ACTIONS = [
 
 BIND_ACTIONS = {
     "hyprland": _BASE_BIND_ACTIONS + [
-        "resize_left", "resize_right", "resize_up", "resize_down",
+        "maximize", "resize_left", "resize_right", "resize_up", "resize_down",
         "ws_next", "ws_prev", "special_ws", "pin",
         "mouse_drag", "mouse_resize", "reload", "exit",
     ],
@@ -1158,6 +1159,8 @@ def clean_binds(comp, raw):
             if isinstance(r_mods_in, list) and re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", r_key):
                 r_mods = [m for m in BIND_MODS if m in r_mods_in]
                 if r_mods != mods or r_key.lower() != key.lower():
+                    if comp not in ("hyprland", "sway"):
+                        raise ValueError("%s cannot unbind the old shortcut automatically; remove it from your config first" % comp)
                     entry["replaces"] = {"mods": r_mods, "key": r_key}
         cleaned.append(entry)
     return cleaned
@@ -1429,10 +1432,61 @@ def hypr_lua_bind_details(main):
     return details
 
 
+def _sway_expand_vars(text):
+    """Expand Sway `set $var value` declarations across lines."""
+    vars_map = {}
+    out_lines = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*set\s+(\$[A-Za-z0-9_]+)\s+(.+?)\s*$", line)
+        if m:
+            vname, vval = m.group(1), m.group(2)
+            for k in sorted(vars_map, key=len, reverse=True):
+                vval = vval.replace(k, vars_map[k])
+            vars_map[vname] = vval
+            out_lines.append(line)
+            continue
+        expanded = line
+        if "$" in expanded and vars_map:
+            for k in sorted(vars_map, key=len, reverse=True):
+                if k in expanded:
+                    expanded = expanded.replace(k, vars_map[k])
+        out_lines.append(expanded)
+    return "\n".join(out_lines)
+
+
+def _split_combo_mods_key(combo):
+    """Strictly split a shortcut combo into (mods, key). Returns (None, '') if any modifier is unknown."""
+    mod_aliases = {
+        "super": "SUPER", "mod4": "SUPER", "mod": "SUPER", "meta": "SUPER", "logo": "SUPER",
+        "ctrl": "CTRL", "control": "CTRL",
+        "alt": "ALT", "mod1": "ALT",
+        "shift": "SHIFT",
+    }
+    raw = str(combo or "").strip()
+    if not raw or "$" in raw:
+        return None, ""
+    parts = [p.strip() for p in re.split(r"\s*\+\s*", raw) if p.strip()]
+    if not parts:
+        return None, ""
+    key = parts[-1]
+    if not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key) or key.lower() in mod_aliases:
+        return None, ""
+    mods = []
+    for p in parts[:-1]:
+        m = mod_aliases.get(p.lower())
+        if not m:
+            return None, ""
+        if m not in mods:
+            mods.append(m)
+    return mods, key
+
+
 def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=False):
-    """Map an active compositor bind to an editable plugin bind spec."""
+    """Losslessly map an active compositor bind to an editable plugin bind spec, or {} if unsupported."""
+    if mods is None:
+        return {}
     key = str(key or "").strip()
-    if not key or not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
+    if not key or "$" in key or not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
         return {}
     allowed = set(BIND_ACTIONS.get(comp, ()))
     norm_mods = [m for m in BIND_MODS if m in mods]
@@ -1442,85 +1496,217 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
     dir_map = {"left": "left", "l": "left", "right": "right", "r": "right", "up": "up", "u": "up", "down": "down", "d": "down"}
 
     e_act, e_arg = "", ""
-    if act in ("exec_cmd", "exec", "spawn"):
-        cmd = det
-        if comp == "sway" and cmd.lower().startswith("exec "):
-            cmd = cmd[5:].strip()
-        if cmd and len(cmd) <= 240 and not any(ord(c) < 32 for c in cmd) and not (comp == "mango" and "," in cmd):
-            e_act, e_arg = "exec", cmd
-    elif act in ("close", "killactive", "kill", "killclient", "close-window"):
-        e_act = "close"
-    elif act in ("fullscreen", "togglefullscreen", "fullscreen-window"):
-        e_act = "fullscreen"
-    elif act in ("float", "togglefloating", "floating", "toggle-window-floating"):
-        e_act = "float"
-    elif act == "pin":
-        e_act = "pin"
-    elif act in ("drag", "movewindow") and key.lower().startswith("mouse:"):
-        e_act = "mouse_drag"
-    elif act in ("resize", "resizewindow", "resizeactive"):
-        if key.lower().startswith("mouse:") or not det_low:
-            e_act = "mouse_resize"
-        else:
-            mx = re.search(r"x\s*=\s*(-?\d+)", det_low)
-            my = re.search(r"y\s*=\s*(-?\d+)", det_low)
-            if mx or my:
-                xv = int(mx.group(1)) if mx else 0
-                yv = int(my.group(1)) if my else 0
-                if abs(xv) >= abs(yv):
-                    e_act = "resize_left" if xv < 0 else "resize_right"
+
+    if comp == "hyprland":
+        if act in ("exec_cmd", "exec"):
+            if det and len(det) <= 240 and not any(ord(c) < 32 for c in det):
+                e_act, e_arg = "exec", det
+        elif act in ("close", "killactive"):
+            e_act = "close"
+        elif act == "fullscreen":
+            if "maximized" in det_low or det_low == "1":
+                e_act = "maximize"
+            elif det_low in ("", "0", "toggle", "fullscreen", "fullscreen, toggle"):
+                e_act = "fullscreen"
+        elif act in ("float", "togglefloating"):
+            if det_low in ("", "toggle"):
+                e_act = "float"
+        elif act == "pin":
+            if det_low in ("", "toggle"):
+                e_act = "pin"
+        elif act in ("drag", "movewindow") and key.lower().startswith("mouse:"):
+            e_act = "mouse_drag"
+        elif act in ("resize", "resizewindow", "resizeactive"):
+            if key.lower().startswith("mouse:") and (not det_low or act in ("resize", "resizewindow")):
+                e_act = "mouse_resize"
+            else:
+                mx = re.search(r"x\s*=\s*(-?\d+)", det_low)
+                my = re.search(r"y\s*=\s*(-?\d+)", det_low)
+                if mx and my:
+                    xv, yv = int(mx.group(1)), int(my.group(1))
+                    if (xv, yv) == (-50, 0):
+                        e_act = "resize_left"
+                    elif (xv, yv) == (50, 0):
+                        e_act = "resize_right"
+                    elif (xv, yv) == (0, -50):
+                        e_act = "resize_up"
+                    elif (xv, yv) == (0, 50):
+                        e_act = "resize_down"
                 else:
-                    e_act = "resize_up" if yv < 0 else "resize_down"
-            elif "shrink width" in det_low:
-                e_act = "resize_left"
-            elif "grow width" in det_low:
-                e_act = "resize_right"
-            elif "shrink height" in det_low:
-                e_act = "resize_up"
-            elif "grow height" in det_low:
-                e_act = "resize_down"
-    elif act in ("focus", "movefocus", "focusdir"):
-        tok = det_low.split()[0] if det_low else ""
-        if tok in dir_map:
-            e_act = "focus_" + dir_map[tok]
-        elif det_low.startswith("workspace "):
-            ws = det_low.split()[-1]
-            if ws in ("e+1", "+1", "next"):
+                    mp = re.fullmatch(r"(-?\d+)\s+(-?\d+)", det_low)
+                    if mp:
+                        xv, yv = int(mp.group(1)), int(mp.group(2))
+                        if (xv, yv) == (-50, 0):
+                            e_act = "resize_left"
+                        elif (xv, yv) == (50, 0):
+                            e_act = "resize_right"
+                        elif (xv, yv) == (0, -50):
+                            e_act = "resize_up"
+                        elif (xv, yv) == (0, 50):
+                            e_act = "resize_down"
+        elif act in ("focus", "movefocus"):
+            if det_low in dir_map:
+                e_act = "focus_" + dir_map[det_low]
+            elif det_low.startswith("workspace "):
+                ws = det_low.split()[-1]
+                if ws in ("e+1", "+1"):
+                    e_act = "ws_next"
+                elif ws in ("e-1", "-1"):
+                    e_act = "ws_prev"
+                elif re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+                    e_act, e_arg = "ws_switch", str(int(ws))
+        elif act in ("move", "movewindow"):
+            if det_low in dir_map:
+                e_act = "move_" + dir_map[det_low]
+            elif det_low.startswith("workspace "):
+                ws = det_low.split()[-1]
+                if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+                    e_act, e_arg = "ws_move", str(int(ws))
+        elif act == "workspace":
+            if det_low in ("e+1", "+1"):
                 e_act = "ws_next"
-            elif ws in ("e-1", "-1", "prev"):
+            elif det_low in ("e-1", "-1"):
                 e_act = "ws_prev"
-            elif re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
-                e_act, e_arg = "ws_switch", str(int(ws))
-    elif act in ("move", "movewindow", "move_client"):
-        tok = det_low.split()[0] if det_low else ""
-        if tok in dir_map:
-            e_act = "move_" + dir_map[tok]
-    elif act in ("workspace", "view"):
-        ws = det_low.split(",")[0].split()[-1] if det_low else ""
-        if ws in ("e+1", "+1", "next"):
-            e_act = "ws_next"
-        elif ws in ("e-1", "-1", "prev"):
-            e_act = "ws_prev"
-        elif re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
-            e_act, e_arg = "ws_switch", str(int(ws))
-    elif act in ("movetoworkspace", "tag"):
-        ws = det_low.split(",")[0].split()[-1] if det_low else ""
-        if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
-            e_act, e_arg = "ws_move", str(int(ws))
-    elif act in ("toggle_special", "togglespecialworkspace"):
-        e_act = "special_ws"
-    elif act in ("toggleworkspaceoverview", "toggle-overview"):
-        e_act = "overview"
-    elif act in ("reload", "reload_config"):
-        e_act = "reload"
-    elif act in ("exit", "quit"):
-        e_act = "exit"
+            elif re.fullmatch(r"\d{1,2}", det_low) and 1 <= int(det_low) <= 20:
+                e_act, e_arg = "ws_switch", str(int(det_low))
+        elif act == "movetoworkspace":
+            if re.fullmatch(r"\d{1,2}", det_low) and 1 <= int(det_low) <= 20:
+                e_act, e_arg = "ws_move", str(int(det_low))
+        elif act in ("toggle_special", "togglespecialworkspace"):
+            if det_low == "magic":
+                e_act = "special_ws"
+        elif act == "exit":
+            e_act = "exit"
 
-    if not (e_act and e_act in allowed):
-        e_act = "exec" if "exec" in allowed else (next(iter(allowed)) if allowed else "")
-        e_arg = ""
+    elif comp == "sway":
+        if act == "exec":
+            if det and len(det) <= 240 and not any(ord(c) < 32 for c in det):
+                e_act, e_arg = "exec", det
+        elif act == "kill" and not det_low:
+            e_act = "close"
+        elif act == "fullscreen" and det_low in ("", "toggle"):
+            e_act = "fullscreen"
+        elif act == "floating" and det_low == "toggle":
+            e_act = "float"
+        elif act == "focus" and det_low in dir_map:
+            e_act = "focus_" + dir_map[det_low]
+        elif act == "move":
+            if det_low in dir_map:
+                e_act = "move_" + dir_map[det_low]
+            else:
+                mw = re.fullmatch(r"container\s+to\s+workspace\s+(?:number\s+)?(\d{1,2})", det_low)
+                if mw and 1 <= int(mw.group(1)) <= 20:
+                    e_act, e_arg = "ws_move", str(int(mw.group(1)))
+        elif act == "resize":
+            if det_low == "shrink width 50px":
+                e_act = "resize_left"
+            elif det_low == "grow width 50px":
+                e_act = "resize_right"
+            elif det_low == "shrink height 50px":
+                e_act = "resize_up"
+            elif det_low == "grow height 50px":
+                e_act = "resize_down"
+        elif act == "workspace":
+            if det_low == "next":
+                e_act = "ws_next"
+            elif det_low == "prev":
+                e_act = "ws_prev"
+            else:
+                mw = re.fullmatch(r"(?:number\s+)?(\d{1,2})", det_low)
+                if mw and 1 <= int(mw.group(1)) <= 20:
+                    e_act, e_arg = "ws_switch", str(int(mw.group(1)))
+        elif act == "reload" and not det_low:
+            e_act = "reload"
+        elif act == "exit" and not det_low:
+            e_act = "exit"
 
-    if e_act:
+    elif comp == "niri":
+        exact_niri = {
+            "close-window": "close",
+            "fullscreen-window": "fullscreen",
+            "toggle-window-floating": "float",
+            "focus-column-left": "focus_left",
+            "focus-column-right": "focus_right",
+            "focus-window-up": "focus_up",
+            "focus-window-down": "focus_down",
+            "move-column-left": "move_left",
+            "move-column-right": "move_right",
+            "move-window-up": "move_up",
+            "move-window-down": "move_down",
+            "toggle-overview": "overview",
+            "quit": "exit",
+        }
+        if act in exact_niri and not det_low:
+            e_act = exact_niri[act]
+        elif act in ("spawn", "spawn-sh"):
+            if det and len(det) <= 240 and not any(ord(c) < 32 for c in det):
+                e_act, e_arg = "exec", det
+        elif act == "focus-workspace" and re.fullmatch(r"\d{1,2}", det_low) and 1 <= int(det_low) <= 20:
+            e_act, e_arg = "ws_switch", str(int(det_low))
+        elif act == "move-column-to-workspace" and re.fullmatch(r"\d{1,2}", det_low) and 1 <= int(det_low) <= 20:
+            e_act, e_arg = "ws_move", str(int(det_low))
+
+    elif comp == "mango":
+        if act == "spawn":
+            if det and len(det) <= 240 and "," not in det and not any(ord(c) < 32 for c in det):
+                e_act, e_arg = "exec", det
+        elif act == "killclient":
+            e_act = "close"
+        elif act == "togglefullscreen":
+            e_act = "fullscreen"
+        elif act == "togglefloating":
+            e_act = "float"
+        elif act == "focusdir" and det_low in ("left", "right", "up", "down"):
+            e_act = "focus_" + det_low
+        elif act == "move_client" and det_low in ("left", "right", "up", "down"):
+            e_act = "move_" + det_low
+        elif act == "view":
+            mv = re.fullmatch(r"(\d{1,2})(?:,0)?", det_low)
+            if mv and 1 <= int(mv.group(1)) <= 20:
+                e_act, e_arg = "ws_switch", str(int(mv.group(1)))
+        elif act == "tag":
+            mv = re.fullmatch(r"(\d{1,2})(?:,0)?", det_low)
+            if mv and 1 <= int(mv.group(1)) <= 20:
+                e_act, e_arg = "ws_move", str(int(mv.group(1)))
+        elif act == "toggleworkspaceoverview" and det_low in ("", "all"):
+            e_act = "overview"
+        elif act == "reload_config":
+            e_act = "reload"
+        elif act == "quit":
+            e_act = "exit"
+
+    elif comp == "umbriel":
+        exact_umb = {
+            "window-close": "close",
+            "window-toggle-fullscreen": "fullscreen",
+            "window-toggle-floating": "float",
+            "window-toggle-pinned": "pin",
+            "window-focus-left": "focus_left",
+            "window-focus-right": "focus_right",
+            "window-focus-up": "focus_up",
+            "window-focus-down": "focus_down",
+            "column-move-left": "move_left",
+            "column-move-right": "move_right",
+            "window-move-up": "move_up",
+            "window-move-down": "move_down",
+            "overview-toggle": "overview",
+            "session-quit": "exit",
+        }
+        if act in exact_umb and not det_low:
+            e_act = exact_umb[act]
+        elif act == "spawn":
+            if det and len(det) <= 240 and not any(ord(c) < 32 for c in det):
+                e_act, e_arg = "exec", det
+        elif act == "workspace-switch":
+            mw = re.fullmatch(r"--index\s+(\d{1,2})", det_low)
+            if mw and 1 <= int(mw.group(1)) <= 20:
+                e_act, e_arg = "ws_switch", str(int(mw.group(1)))
+        elif act == "window-move-to-workspace":
+            mw = re.fullmatch(r"--index\s+(\d{1,2})", det_low)
+            if mw and 1 <= int(mw.group(1)) <= 20:
+                e_act, e_arg = "ws_move", str(int(mw.group(1)))
+
+    if e_act and e_act in allowed:
         return {
             "editable": True,
             "mods": norm_mods,
@@ -1531,25 +1717,6 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
             "locked": bool(locked),
         }
     return {}
-
-
-def _split_combo_mods_key(combo):
-    mod_aliases = {
-        "super": "SUPER", "mod4": "SUPER", "mod": "SUPER", "meta": "SUPER", "logo": "SUPER",
-        "ctrl": "CTRL", "control": "CTRL",
-        "alt": "ALT", "mod1": "ALT",
-        "shift": "SHIFT",
-    }
-    parts = [p.strip() for p in re.split(r"\s*\+\s*", str(combo or "")) if p.strip()]
-    mods, keys = [], []
-    for p in parts:
-        m = mod_aliases.get(p.lower())
-        if m:
-            if m not in mods:
-                mods.append(m)
-        else:
-            keys.append(p)
-    return mods, (keys[-1] if keys else "")
 
 
 def existing_binds(comp, main, ours):
@@ -1596,13 +1763,14 @@ def existing_binds(comp, main, ours):
         except Exception:
             pass
     elif comp == "sway":
-        text = gather(main, r"\s*include\s+(.+)", ours)
+        text = _sway_expand_vars(gather(main, r"\s*include\s+(.+)", ours))
         for m in re.finditer(r"(?m)^\s*bindsym\s+((?:--\S+\s+)*)(\S+)\s+(.+?)\s*$", text):
             flags, combo, rhs = m.group(1), m.group(2), m.group(3)
             act = rhs.split()[0]
+            rest = rhs[len(act):].strip()
             mods, key = _split_combo_mods_key(combo)
-            item = {"combo": combo, "action": act, "detail": rhs}
-            item.update(_infer_editable_bind(comp, mods, key, act, rhs, locked="--locked" in flags))
+            item = {"combo": combo, "action": act, "detail": rest}
+            item.update(_infer_editable_bind(comp, mods, key, act, rest, locked="--locked" in flags))
             out.append(item)
     elif comp == "mango":
         text = gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)
@@ -1615,26 +1783,40 @@ def existing_binds(comp, main, ours):
             out.append(item)
     elif comp == "niri":
         kb_blk = block(niri_text(main, ours), "binds") or ""
-        for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_+]+)[^{]*\{\s*([^;}\n]+)", kb_blk):
-            combo, body = m.group(1), m.group(2).strip().rstrip(";")
+        for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_+]+)([^{]*)\{\s*([^;}\n]+)", kb_blk):
+            combo, attrs_hdr, body = m.group(1), m.group(2), m.group(3).strip().rstrip(";")
             mods, key = _split_combo_mods_key(combo)
             act_tok = body.split()[0] if body else ""
-            det = ""
+            rest = body[len(act_tok):].strip() if act_tok else ""
+            is_repeat = "repeat=false" not in attrs_hdr
+            is_locked = "allow-when-locked=true" in attrs_hdr
+            det = rest
             if act_tok == "spawn":
-                sp_args = re.findall(r'"([^"]*)"', body)
-                det = " ".join(sp_args)
-            item = {"combo": combo, "action": body, "detail": det}
-            item.update(_infer_editable_bind(comp, mods, key, act_tok, det))
+                sp_args = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
+                sp_args = [s.replace('\\"', '"').replace("\\\\", "\\") for s in sp_args]
+                det = shlex.join(sp_args) if sp_args else ""
+            elif act_tok == "spawn-sh":
+                m_sh = re.match(r'^"((?:[^"\\]|\\.)*)"$', rest)
+                det = m_sh.group(1).replace('\\"', '"').replace("\\\\", "\\") if m_sh else ""
+            item = {"combo": combo, "action": act_tok, "detail": det}
+            item.update(_infer_editable_bind(comp, mods, key, act_tok, det, repeat=is_repeat, locked=is_locked))
             out.append(item)
     elif comp == "umbriel":
         kb = toml_merged(main, ours).get("keybinds", {})
         if isinstance(kb, dict):
             for combo, val in kb.items():
-                act = val.get("action", "") if isinstance(val, dict) else str(val)
-                cmd = val.get("command", "") if isinstance(val, dict) else ""
+                raw_act = val.get("action", "") if isinstance(val, dict) else str(val)
+                raw_act = str(raw_act).strip()
+                parts = raw_act.split(None, 1)
+                act_tok = parts[0] if parts else ""
+                det = parts[1].strip() if len(parts) > 1 else ""
+                if isinstance(val, dict) and val.get("command") and not det:
+                    det = str(val.get("command")).strip()
+                is_repeat = bool(val.get("repeat", False)) if isinstance(val, dict) else False
+                is_locked = bool(val.get("allow_when_locked", False)) if isinstance(val, dict) else False
                 mods, key = _split_combo_mods_key(combo)
-                item = {"combo": str(combo), "action": str(act), "detail": str(cmd)}
-                item.update(_infer_editable_bind(comp, mods, key, str(act), str(cmd)))
+                item = {"combo": str(combo), "action": act_tok, "detail": det}
+                item.update(_infer_editable_bind(comp, mods, key, act_tok, det, repeat=is_repeat, locked=is_locked))
                 out.append(item)
     return out[:120]
 
@@ -1652,6 +1834,7 @@ def render_binds(comp, binds, ours):
                     "exec": "hl.dsp.exec_cmd(%s)" % json.dumps(arg, ensure_ascii=False),
                     "close": "hl.dsp.window.close()",
                     "fullscreen": 'hl.dsp.window.fullscreen({ action = "toggle" })',
+                    "maximize": 'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })',
                     "float": 'hl.dsp.window.float({ action = "toggle" })',
                     "pin": 'hl.dsp.window.pin({ action = "toggle" })',
                     "focus_left": 'hl.dsp.focus({ direction = "left" })',
@@ -1705,6 +1888,7 @@ def render_binds(comp, binds, ours):
                 "exec": "exec, " + arg,
                 "close": "killactive,",
                 "fullscreen": "fullscreen, 0",
+                "maximize": "fullscreen, 1",
                 "float": "togglefloating,",
                 "pin": "pin,",
                 "focus_left": "movefocus, l",
@@ -3310,6 +3494,7 @@ def main(argv):
                 "changed": [],
                 "binds": [],
                 "bind_actions": [],
+                "can_unbind": comp in ("hyprland", "sway"),
                 "existing_binds": [],
                 "monitors": [],
                 "saved_monitors": {},
@@ -3340,6 +3525,7 @@ def main(argv):
             "changed": sorted(opt_state),
             "binds": saved_binds,
             "bind_actions": BIND_ACTIONS[comp],
+            "can_unbind": comp in ("hyprland", "sway"),
             "existing_binds": existing_binds(comp, conf, ours),
             "monitors": detect_monitors(comp),
             "saved_monitors": saved_monitors,

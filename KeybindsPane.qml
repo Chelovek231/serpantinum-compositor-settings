@@ -11,6 +11,7 @@ ListView {
     property var plugin: null
     property var binds: []
     property var bindActions: []
+    property bool canUnbind: true
     property var existingBinds: []
     property string searchQuery: ""
     property bool pending: false
@@ -36,6 +37,7 @@ ListView {
     property bool recording: false
     property string formError: ""
     readonly property bool isEditingBind: editIndex >= 0 || editReplaces !== null
+    readonly property bool comboLocked: !canUnbind && editReplaces !== null
 
     spacing: s(6)
     clip: true
@@ -316,6 +318,8 @@ ListView {
                         PluginButton {
                             required property string modelData
                             readonly property bool active: pane.editMods.indexOf(modelData) >= 0
+                            enabled: !pane.comboLocked
+                            opacity: pane.comboLocked ? 0.55 : 1.0
                             text: modelData
                             implicitHeight: Math.round(pane.s(32))
                             horizontalPadding: Math.round(pane.s(12))
@@ -323,13 +327,15 @@ ListView {
                             textColor: active
                                 ? (pane.theme ? pane.theme.crust : "transparent")
                                 : (pane.theme ? pane.theme.text : "transparent")
-                            onClicked: pane.toggleMod(modelData)
+                            onClicked: if (!pane.comboLocked) pane.toggleMod(modelData)
                         }
                     }
 
                     PluginInput {
                         id: keyInput
                         plugin: pane.plugin
+                        enabled: !pane.comboLocked
+                        opacity: pane.comboLocked ? 0.55 : 1.0
                         implicitWidth: Math.round(pane.s(136))
                         placeholderText: pane.tr("bind_key_placeholder")
                         baseColor: pane.theme ? pane.theme.surface1 : "transparent"
@@ -344,6 +350,8 @@ ListView {
                     }
 
                     PluginButton {
+                        enabled: !pane.comboLocked
+                        opacity: pane.comboLocked ? 0.55 : 1.0
                         text: pane.tr(pane.recording ? "bind_recording" : "bind_record")
                         icon: "󰌌"
                         implicitHeight: Math.round(pane.s(32))
@@ -352,6 +360,7 @@ ListView {
                             ? (pane.theme ? pane.theme.crust : "transparent")
                             : (pane.theme ? pane.theme.text : "transparent")
                         onClicked: {
+                            if (pane.comboLocked) return;
                             pane.recording = !pane.recording;
                             if (pane.recording) keyCatcher.forceActiveFocus();
                         }
@@ -495,7 +504,17 @@ ListView {
                 }
 
                 PluginText {
-                    visible: pane.conflictsExisting && pane.formError.length === 0
+                    visible: pane.comboLocked && pane.formError.length === 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    text: pane.tr("bind_combo_locked")
+                    color: pane.theme ? pane.theme.subtext0 : "transparent"
+                    font.pixelSize: pane.s(11)
+                }
+
+                PluginText {
+                    visible: !pane.comboLocked && pane.conflictsExisting && pane.formError.length === 0
                     textFormat: Text.PlainText
                     text: pane.tr("bind_replaces_existing")
                     color: pane.pendingColor
@@ -625,7 +644,7 @@ ListView {
             const act = String(modelData.action || "");
             const det = String(modelData.detail || "");
             if (!det) return act;
-            if (act === "exec_cmd" || act === "exec" || act === "spawn") return det;
+            if (act === "exec_cmd" || act === "exec" || act === "spawn" || act === "spawn-sh") return det;
             return act + " · " + det;
         }
 
