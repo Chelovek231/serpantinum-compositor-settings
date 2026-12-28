@@ -16,8 +16,7 @@ Popup {
     readonly property string compositor: (plugin && plugin.compositor) ? plugin.compositor.name : "unknown"
     readonly property string engine: decodeURIComponent(String(Qt.resolvedUrl("engine.py")).replace(/^file:\/\//, ""))
 
-    // Allow Main.qml to route Escape to cancel keybind recording or revert unconfirmed display mode
-    readonly property bool handlesEscape: keybindsPane.recording || root.revertActive
+    // Shell invokes handleEscape() on Escape; return true to consume (cancel recording or revert display)
     function handleEscape() {
         if (keybindsPane.recording) {
             keybindsPane.recording = false;
@@ -1190,6 +1189,16 @@ Popup {
         enabled: root.shown && root.hasPending && !root.busy && !root.revertActive
         onActivated: root.applyDraft()
     }
+    Shortcut {
+        sequence: "Return"
+        enabled: root.shown && root.revertActive && !root.busy
+        onActivated: root.keepMonitors()
+    }
+    Shortcut {
+        sequence: "Enter"
+        enabled: root.shown && root.revertActive && !root.busy
+        onActivated: root.keepMonitors()
+    }
 
     onShownChanged: {
         if (shown) {
@@ -1482,6 +1491,7 @@ Popup {
                 // Search bar (SDK PluginInput, surface0 on popup base, no border)
                 PluginInput {
                     id: searchBox
+                    visible: !root.revertActive
                     x: 0
                     y: 0
                     width: parent.width
@@ -1496,11 +1506,61 @@ Popup {
                     onCleared: root.searchQuery = ""
                 }
 
+                // 15-second display confirmation banner at the TOP (stays reachable even at high display scale; Enter keeps, Escape reverts)
+                Rectangle {
+                    id: revertBanner
+                    visible: root.revertActive
+                    x: 0
+                    y: 0
+                    width: parent.width
+                    height: root.s(44)
+                    radius: root.theme ? root.theme.borderRadius : root.s(12)
+                    color: root.theme ? root.theme.surface1 : "transparent"
+
+                    PluginText {
+                        x: root.s(14)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - revertActions.width - root.s(30)
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        text: root.tr("mon_keep_prompt").replace("{s}", String(root.revertSeconds))
+                        color: root.theme ? root.theme.peach : "transparent"
+                        font.pixelSize: root.s(12)
+                        font.bold: true
+                    }
+
+                    Row {
+                        id: revertActions
+                        anchors.right: parent.right
+                        anchors.rightMargin: root.s(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: root.s(8)
+
+                        PluginButton {
+                            enabled: !root.busy
+                            implicitHeight: Math.round(root.s(30))
+                            text: root.tr("mon_revert_btn")
+                            accentColor: root.theme ? root.theme.surface2 : "transparent"
+                            textColor: root.theme ? root.theme.text : "transparent"
+                            onClicked: root.revertMonitors()
+                        }
+
+                        PluginButton {
+                            enabled: !root.busy
+                            implicitHeight: Math.round(root.s(30))
+                            text: root.tr("mon_keep_btn")
+                            accentColor: root.theme ? root.theme.mauve : "transparent"
+                            textColor: root.theme ? root.theme.crust : "transparent"
+                            onClicked: root.keepMonitors()
+                        }
+                    }
+                }
+
                 // Clipped tab viewport with smooth directional transition
                 Item {
                     id: tabViewport
                     x: 0
-                    y: searchBox.height + root.s(10)
+                    y: (root.revertActive ? revertBanner.height : searchBox.height) + root.s(10)
                     width: parent.width
                     height: parent.height - y - footer.height - root.s(10)
                     clip: true

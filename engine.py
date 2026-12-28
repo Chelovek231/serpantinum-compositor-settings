@@ -1920,9 +1920,9 @@ def hypr_existing_monitor_extras(main, ours, name):
             if out_name not in (name, ""):
                 continue
             extras = []
-            for raw_line in body.splitlines():
-                line = _strip_lua_comment(raw_line).strip().rstrip(",").strip()
-                kv = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
+            clean_body = "\n".join(_strip_lua_comment(l) for l in body.splitlines())
+            for item in _split_lua_args(clean_body):
+                kv = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", item.strip(), re.S)
                 if kv and kv.group(1) not in skip_keys:
                     extras.append("%s = %s" % (kv.group(1), kv.group(2).strip()))
             if out_name == name:
@@ -2528,7 +2528,7 @@ def render(comp, state, main, ours):
             elif isinstance(v, bool):
                 v = int(v)
             lines += ["%s=%s" % (n, v) for n in MANGO[k]]
-        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, ours) + render_binds(comp, binds, ours)
+        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
 
     if comp == "sway":
         lines = ["# " + note]
@@ -2548,7 +2548,7 @@ def render(comp, state, main, ours):
             elif isinstance(v, bool):
                 v = onoff(v)
             lines.append(SWAY[k].format(v))
-        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, ours) + render_binds(comp, binds, ours)
+        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
 
     if comp == "umbriel":
         tables = {}
