@@ -71,9 +71,12 @@ Popup {
 
     // ---- Smooth directional tab transition animation ----
     property int prevPage: 0
+    property int prevHighlightedPage: 0
     property int pageDir: 1
     property real tabOpacity: 1.0
     property real tabSlide: 0.0
+    property int searchScrollPage: -1
+    property bool _updatingSearchScroll: false
 
     ParallelAnimation {
         id: tabAnim
@@ -767,10 +770,10 @@ Popup {
                     const lbl = tr(e.key).toLowerCase();
                     if (tabMatch || lbl.indexOf(q) >= 0 || e.kw.indexOf(q) >= 0) {
                         if (!addedDispHdr) {
-                            matches.push({ key: "display", type: "header" });
+                            matches.push({ key: "display", type: "header", pageIndex: i });
                             addedDispHdr = true;
                         }
-                        matches.push({ key: e.key, type: "jump", targetKey: "display" });
+                        matches.push({ key: e.key, type: "jump", targetKey: "display", pageIndex: i });
                     }
                 }
                 continue;
@@ -782,14 +785,35 @@ Popup {
                 const label = tr(r.key).toLowerCase();
                 if (label.indexOf(q) >= 0 || r.key.toLowerCase().indexOf(q) >= 0) {
                     if (!addedPageHdr) {
-                        matches.push({ key: p.key, type: "header" });
+                        matches.push({ key: p.key, type: "header", pageIndex: i });
                         addedPageHdr = true;
                     }
-                    matches.push(r);
+                    matches.push(Object.assign({ pageIndex: i }, r));
                 }
             }
         }
         return matches;
+    }
+
+    readonly property var searchMatchedPages: {
+        if (!isSearching) return [];
+        const out = [];
+        for (let i = 0; i < displayedRows.length; i++) {
+            const r = displayedRows[i];
+            if (r.type === "header" && r.pageIndex !== undefined && out.indexOf(r.pageIndex) < 0) {
+                out.push(r.pageIndex);
+            }
+        }
+        return out;
+    }
+
+    readonly property int highlightedPage: {
+        if (!visiblePages.length) return -1;
+        if (isSearching) {
+            if (searchScrollPage >= 0 && searchMatchedPages.indexOf(searchScrollPage) >= 0) return searchScrollPage;
+            return searchMatchedPages.length > 0 ? searchMatchedPages[0] : -1;
+        }
+        return page;
     }
 
     function pageHasPending(p) {
@@ -1191,6 +1215,32 @@ Popup {
         }
     }
 
+    onSearchQueryChanged: {
+        searchScrollPage = -1;
+        settingsList.positionViewAtBeginning();
+    }
+
+    onIsSearchingChanged: {
+        searchScrollPage = -1;
+        settingsList.positionViewAtBeginning();
+        if (root.shown && root.loaded) {
+            tabAnim.restart();
+        }
+    }
+
+    onHighlightedPageChanged: {
+        if (highlightedPage >= 0) {
+            if (isSearching) {
+                pageDir = highlightedPage >= prevHighlightedPage ? 1 : -1;
+                if (root.shown && root.loaded && !settingsList.moving && !_updatingSearchScroll) {
+                    tabAnim.restart();
+                }
+            }
+            prevHighlightedPage = highlightedPage;
+            ensureTabVisible(highlightedPage);
+        }
+    }
+
     onPageChanged: {
         const n = visiblePages.length;
         if (n > 1 && prevPage === n - 1 && page === 0) pageDir = 1;
@@ -1302,15 +1352,15 @@ Popup {
 
                     Rectangle {
                         x: 0
-                        y: root.page * root.s(40)
+                        y: Math.max(0, root.highlightedPage) * root.s(40)
                         width: tabFlick.width - (sideVBar.size < 1.0 ? root.s(6) : 0)
                         height: root.s(36)
                         radius: root.theme ? Math.min(root.s(10), root.theme.borderRadius) : root.s(10)
                         color: root.theme ? root.theme.mauve : "transparent"
-                        visible: root.visiblePages.length > 0 && !root.isSearching
-                        opacity: root.isSearching ? 0 : 1
-                        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-                        Behavior on opacity { NumberAnimation { duration: 140 } }
+                        visible: root.visiblePages.length > 0
+                        opacity: root.highlightedPage >= 0 ? 1 : 0
+                        Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutBack; easing.overshoot: 0.55 } }
+                        Behavior on opacity { NumberAnimation { duration: 150 } }
                     }
 
                     Repeater {
@@ -1319,7 +1369,8 @@ Popup {
                             id: tab
                             required property var modelData
                             required property int index
-                            readonly property bool active: !root.isSearching && root.page === index
+                            readonly property bool active: root.highlightedPage === index
+                            readonly property bool searchMuted: root.isSearching && root.searchMatchedPages.indexOf(index) < 0
                             readonly property color ink: !root.theme ? "transparent" : (active ? root.theme.crust : root.theme.text)
                             readonly property bool dirty: root.pageHasPending(modelData)
 
@@ -1327,6 +1378,8 @@ Popup {
                             y: index * root.s(40)
                             width: tabFlick.width - (sideVBar.size < 1.0 ? root.s(6) : 0)
                             height: root.s(36)
+                            opacity: searchMuted ? 0.45 : 1.0
+                            Behavior on opacity { NumberAnimation { duration: 180 } }
 
                             // Scale only visuals, never the hit-test MouseArea
                             Item {
@@ -1471,6 +1524,18 @@ Popup {
                             cacheBuffer: root.s(220)
                             bottomMargin: root.s(6)
                             model: root.displayedRows
+                            onContentYChanged: {
+                                if (!root.isSearching || !root.displayedRows.length) return;
+                                const idx = indexAt(root.s(8), contentY + root.s(12));
+                                if (idx >= 0 && idx < root.displayedRows.length) {
+                                    const pi = root.displayedRows[idx].pageIndex;
+                                    if (pi !== undefined && pi !== root.searchScrollPage) {
+                                        root._updatingSearchScroll = true;
+                                        root.searchScrollPage = pi;
+                                        root._updatingSearchScroll = false;
+                                    }
+                                }
+                            }
                             ScrollBar.vertical: StyledScrollBar {
                                 id: settingsVBar
                                 visible: size < 1.0
