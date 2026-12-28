@@ -566,7 +566,13 @@ ListView {
     delegate: SettingsRow {
         id: exCard
         required property var modelData
-        readonly property string info: modelData.detail ? (modelData.action + " · " + modelData.detail) : modelData.action
+        readonly property string info: {
+            const act = String(modelData.action || "");
+            const det = String(modelData.detail || "");
+            if (!det) return act;
+            if (act === "exec_cmd" || act === "exec" || act === "spawn") return det;
+            return act + " · " + det;
+        }
 
         width: pane.contentW
         searchable: false

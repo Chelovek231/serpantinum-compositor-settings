@@ -1147,12 +1147,279 @@ def clean_binds(comp, raw):
     return cleaned
 
 
+def _norm_bind_combo(combo):
+    parts = [p.strip() for p in re.split(r"\s*\+\s*", str(combo or "")) if p.strip()]
+    if not parts:
+        return ""
+    mod_aliases = {
+        "super": "SUPER", "mod4": "SUPER", "meta": "SUPER", "logo": "SUPER", "win": "SUPER",
+        "ctrl": "CTRL", "control": "CTRL",
+        "alt": "ALT", "mod1": "ALT",
+        "shift": "SHIFT",
+    }
+    mod_order = ["SUPER", "CTRL", "ALT", "SHIFT"]
+    mods, keys = set(), []
+    for p in parts:
+        low = p.lower()
+        if low in mod_aliases:
+            mods.add(mod_aliases[low])
+        else:
+            keys.append(low)
+    ordered = [m for m in mod_order if m in mods] + keys
+    return " + ".join(ordered)
+
+
+def _eval_lua_expr(expr, env):
+    """Evaluate simple Lua string/arithmetic expressions (literals, vars, .., tostring, %)."""
+    expr = expr.strip()
+    if not expr:
+        return ""
+    # Split top-level `..` concatenations
+    parts, cur, quote, depth = [], [], None, 0
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < len(expr):
+                cur.append(expr[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in "({[":
+            depth += 1
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in ")}]":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+            i += 1
+            continue
+        if depth == 0 and expr[i:i + 2] == "..":
+            parts.append("".join(cur).strip())
+            cur = []
+            i += 2
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur).strip())
+
+    out = []
+    for p in parts:
+        if not p:
+            continue
+        if len(p) >= 2 and p[0] == p[-1] and p[0] in ('"', "'"):
+            out.append(p[1:-1].replace('\\"', '"').replace("\\'", "'").replace("\\\\", "\\"))
+            continue
+        m = re.fullmatch(r"tostring\s*\((.+)\)", p)
+        if m:
+            inner = m.group(1).strip()
+            if inner in env:
+                out.append(str(env[inner]))
+                continue
+            m_mod = re.fullmatch(r"([A-Za-z_]\w*)\s*%\s*(\d+)", inner)
+            if m_mod and m_mod.group(1) in env:
+                try:
+                    out.append(str(int(env[m_mod.group(1)]) % int(m_mod.group(2))))
+                    continue
+                except Exception:
+                    pass
+            m_arith = re.fullmatch(r"([A-Za-z_]\w*)\s*([+-])\s*(\d+)", inner)
+            if m_arith and m_arith.group(1) in env:
+                try:
+                    v = int(env[m_arith.group(1)])
+                    d = int(m_arith.group(3))
+                    out.append(str(v + d if m_arith.group(2) == "+" else v - d))
+                    continue
+                except Exception:
+                    pass
+            out.append(_eval_lua_expr(inner, env))
+            continue
+        if p in env:
+            out.append(str(env[p]))
+            continue
+        out.append(p)
+    return "".join(out)
+
+
+def _split_lua_args(arg_str):
+    args, cur, quote, depth = [], [], None, 0
+    i = 0
+    while i < len(arg_str):
+        ch = arg_str[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < len(arg_str):
+                cur.append(arg_str[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in "({[":
+            depth += 1
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in ")}]":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+            i += 1
+            continue
+        if depth == 0 and ch == ",":
+            args.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    if cur or args:
+        args.append("".join(cur).strip())
+    return args
+
+
+def _parse_lua_dsp_detail(act_expr, env):
+    act_expr = act_expr.strip()
+    m_exec = re.match(r"hl\.dsp\.exec_cmd\s*\((.+)\)\s*$", act_expr)
+    if m_exec:
+        return _eval_lua_expr(m_exec.group(1), env)
+    m_tbl = re.search(r"hl\.dsp\.[A-Za-z0-9_.]+\s*\(\s*\{(.*)\}\s*\)\s*$", act_expr)
+    if m_tbl:
+        body = m_tbl.group(1)
+        pairs = []
+        for raw in _split_lua_args(body):
+            kv = re.match(r"([A-Za-z_]\w*)\s*=\s*(.+)$", raw)
+            if not kv:
+                continue
+            k, v = kv.group(1), _eval_lua_expr(kv.group(2), env)
+            if k == "relative":
+                continue
+            if k in ("direction", "mode", "name"):
+                dir_map = {"l": "left", "r": "right", "u": "up", "d": "down"}
+                pairs.append(dir_map.get(v, v))
+            elif k == "workspace":
+                pairs.append("workspace " + v)
+            elif k in ("x", "y"):
+                pairs.append("%s=%s" % (k, v))
+            else:
+                pairs.append(v)
+        return ", ".join(p for p in pairs if p)
+    return ""
+
+
+def _strip_lua_comment(line):
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            continue
+        if line[i:i + 2] == "--":
+            return line[:i]
+        i += 1
+    return line
+
+
+def hypr_lua_bind_details(main):
+    """Map normalized combo -> human-readable detail extracted from Hyprland Lua config."""
+    if main.suffix != ".lua":
+        return {}
+    text = _gather_hypr_lua(main, Path("/__never_skip__"))
+    env = {}
+    details = {}
+
+    def process_lines(lines, local_env):
+        i = 0
+        while i < len(lines):
+            raw = _strip_lua_comment(lines[i]).strip()
+            if not raw:
+                i += 1
+                continue
+            # Simple numeric for loop: for v = a, b do ... end
+            mf = re.match(r"^for\s+([A-Za-z_]\w*)\s*=\s*(-?\d+)\s*,\s*(-?\d+)\s+do\b", raw)
+            if mf:
+                var, start, end = mf.group(1), int(mf.group(2)), int(mf.group(3))
+                body = []
+                depth = 1
+                i += 1
+                while i < len(lines) and depth > 0:
+                    ln = _strip_lua_comment(lines[i]).strip()
+                    if re.match(r"^(?:for|if|while|function)\b", ln) and not re.search(r"\bend\b", ln):
+                        depth += 1
+                    elif re.match(r"^end\b", ln):
+                        depth -= 1
+                        if depth == 0:
+                            i += 1
+                            break
+                    body.append(lines[i])
+                    i += 1
+                if abs(end - start) <= 40:
+                    step = 1 if end >= start else -1
+                    for val in range(start, end + step, step):
+                        sub_env = dict(local_env)
+                        sub_env[var] = val
+                        process_lines(body, sub_env)
+                continue
+
+            # Variable assignment: local foo = _G.foo or "bar"  /  foo = "bar"
+            mv = re.match(r"^(?:local\s+)?([A-Za-z_]\w*)\s*=\s*(.+)$", raw)
+            if mv and not raw.startswith("hl."):
+                vname, rhs = mv.group(1), mv.group(2).strip()
+                m_or = re.match(r"_G\.([A-Za-z_]\w*)\s+or\s+(.+)$", rhs)
+                if m_or:
+                    local_env[vname] = local_env.get(m_or.group(1)) or _eval_lua_expr(m_or.group(2), local_env)
+                else:
+                    local_env[vname] = _eval_lua_expr(rhs, local_env)
+                i += 1
+                continue
+
+            # hl.bind(...)
+            mb = re.match(r"^hl\.bind\s*\((.+)\)\s*$", raw)
+            if mb:
+                args = _split_lua_args(mb.group(1))
+                if len(args) >= 2:
+                    combo = _norm_bind_combo(_eval_lua_expr(args[0], local_env))
+                    detail = _parse_lua_dsp_detail(args[1], local_env)
+                    if combo and detail:
+                        details[combo] = detail
+            i += 1
+
+    process_lines(text.splitlines(), env)
+    return details
+
+
 def existing_binds(comp, main, ours):
     out = []
     if comp == "hyprland":
         try:
             r = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, text=True, timeout=3)
             if r.returncode == 0 and r.stdout.strip().startswith("["):
+                lua_details = hypr_lua_bind_details(main) if main.suffix == ".lua" else {}
                 for b in json.loads(r.stdout):
                     mask = int(b.get("modmask") or 0)
                     mods = []
@@ -1169,12 +1436,16 @@ def existing_binds(comp, main, ours):
                         continue
                     disp = str(b.get("dispatcher") or "")
                     arg = str(b.get("arg") or "")
+                    desc = str(b.get("description") or "").strip()
+                    combo = " + ".join(mods + [key])
                     if disp.startswith("HL.Dispatcher(") and disp.endswith(")"):
                         disp = disp[14:-1]
                         if re.fullmatch(r"\d+", arg):
-                            arg = ""
+                            arg = lua_details.get(_norm_bind_combo(combo), "")
+                    if desc:
+                        arg = desc
                     out.append({
-                        "combo": " + ".join(mods + [key]),
+                        "combo": combo,
                         "action": disp,
                         "detail": arg,
                     })
@@ -1650,7 +1921,7 @@ def hypr_existing_monitor_extras(main, ours, name):
                 continue
             extras = []
             for raw_line in body.splitlines():
-                line = re.sub(r"--.*$", "", raw_line).strip().rstrip(",").strip()
+                line = _strip_lua_comment(raw_line).strip().rstrip(",").strip()
                 kv = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
                 if kv and kv.group(1) not in skip_keys:
                     extras.append("%s = %s" % (kv.group(1), kv.group(2).strip()))
