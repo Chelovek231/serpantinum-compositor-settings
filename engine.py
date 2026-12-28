@@ -1096,9 +1096,16 @@ _BASE_BIND_ACTIONS = [
 ]
 
 BIND_ACTIONS = {
-    "hyprland": _BASE_BIND_ACTIONS + ["pin", "reload", "exit"],
+    "hyprland": _BASE_BIND_ACTIONS + [
+        "resize_left", "resize_right", "resize_up", "resize_down",
+        "ws_next", "ws_prev", "special_ws", "pin",
+        "mouse_drag", "mouse_resize", "reload", "exit",
+    ],
     "niri": _BASE_BIND_ACTIONS + ["overview", "exit"],
-    "sway": _BASE_BIND_ACTIONS + ["reload", "exit"],
+    "sway": _BASE_BIND_ACTIONS + [
+        "resize_left", "resize_right", "resize_up", "resize_down",
+        "ws_next", "ws_prev", "reload", "exit",
+    ],
     "mango": _BASE_BIND_ACTIONS + ["overview", "reload", "exit"],
     "umbriel": _BASE_BIND_ACTIONS + ["pin", "overview", "exit"],
 }
@@ -1423,9 +1430,9 @@ def hypr_lua_bind_details(main):
 
 
 def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=False):
-    """Map an active compositor bind to an editable plugin bind spec when supported."""
+    """Map an active compositor bind to an editable plugin bind spec."""
     key = str(key or "").strip()
-    if not key or key.lower().startswith("mouse") or not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
+    if not key or not re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", key):
         return {}
     allowed = set(BIND_ACTIONS.get(comp, ()))
     norm_mods = [m for m in BIND_MODS if m in mods]
@@ -1449,13 +1456,40 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
         e_act = "float"
     elif act == "pin":
         e_act = "pin"
+    elif act in ("drag", "movewindow") and key.lower().startswith("mouse:"):
+        e_act = "mouse_drag"
+    elif act in ("resize", "resizewindow", "resizeactive"):
+        if key.lower().startswith("mouse:") or not det_low:
+            e_act = "mouse_resize"
+        else:
+            mx = re.search(r"x\s*=\s*(-?\d+)", det_low)
+            my = re.search(r"y\s*=\s*(-?\d+)", det_low)
+            if mx or my:
+                xv = int(mx.group(1)) if mx else 0
+                yv = int(my.group(1)) if my else 0
+                if abs(xv) >= abs(yv):
+                    e_act = "resize_left" if xv < 0 else "resize_right"
+                else:
+                    e_act = "resize_up" if yv < 0 else "resize_down"
+            elif "shrink width" in det_low:
+                e_act = "resize_left"
+            elif "grow width" in det_low:
+                e_act = "resize_right"
+            elif "shrink height" in det_low:
+                e_act = "resize_up"
+            elif "grow height" in det_low:
+                e_act = "resize_down"
     elif act in ("focus", "movefocus", "focusdir"):
         tok = det_low.split()[0] if det_low else ""
         if tok in dir_map:
             e_act = "focus_" + dir_map[tok]
         elif det_low.startswith("workspace "):
             ws = det_low.split()[-1]
-            if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+            if ws in ("e+1", "+1", "next"):
+                e_act = "ws_next"
+            elif ws in ("e-1", "-1", "prev"):
+                e_act = "ws_prev"
+            elif re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
                 e_act, e_arg = "ws_switch", str(int(ws))
     elif act in ("move", "movewindow", "move_client"):
         tok = det_low.split()[0] if det_low else ""
@@ -1463,12 +1497,18 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
             e_act = "move_" + dir_map[tok]
     elif act in ("workspace", "view"):
         ws = det_low.split(",")[0].split()[-1] if det_low else ""
-        if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
+        if ws in ("e+1", "+1", "next"):
+            e_act = "ws_next"
+        elif ws in ("e-1", "-1", "prev"):
+            e_act = "ws_prev"
+        elif re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
             e_act, e_arg = "ws_switch", str(int(ws))
     elif act in ("movetoworkspace", "tag"):
         ws = det_low.split(",")[0].split()[-1] if det_low else ""
         if re.fullmatch(r"\d{1,2}", ws) and 1 <= int(ws) <= 20:
             e_act, e_arg = "ws_move", str(int(ws))
+    elif act in ("toggle_special", "togglespecialworkspace"):
+        e_act = "special_ws"
     elif act in ("toggleworkspaceoverview", "toggle-overview"):
         e_act = "overview"
     elif act in ("reload", "reload_config"):
@@ -1476,7 +1516,11 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
     elif act in ("exit", "quit"):
         e_act = "exit"
 
-    if e_act and e_act in allowed:
+    if not (e_act and e_act in allowed):
+        e_act = "exec" if "exec" in allowed else (next(iter(allowed)) if allowed else "")
+        e_arg = ""
+
+    if e_act:
         return {
             "editable": True,
             "mods": norm_mods,
@@ -1618,12 +1662,23 @@ def render_binds(comp, binds, ours):
                     "move_right": 'hl.dsp.window.move({ direction = "r" })',
                     "move_up": 'hl.dsp.window.move({ direction = "u" })',
                     "move_down": 'hl.dsp.window.move({ direction = "d" })',
+                    "resize_left": "hl.dsp.window.resize({ x = -50, y = 0, relative = true })",
+                    "resize_right": "hl.dsp.window.resize({ x = 50, y = 0, relative = true })",
+                    "resize_up": "hl.dsp.window.resize({ x = 0, y = -50, relative = true })",
+                    "resize_down": "hl.dsp.window.resize({ x = 0, y = 50, relative = true })",
                     "ws_switch": "hl.dsp.focus({ workspace = %s })" % json.dumps(arg, ensure_ascii=False),
                     "ws_move": "hl.dsp.window.move({ workspace = %s })" % json.dumps(arg, ensure_ascii=False),
+                    "ws_next": 'hl.dsp.focus({ workspace = "e+1" })',
+                    "ws_prev": 'hl.dsp.focus({ workspace = "e-1" })',
+                    "special_ws": 'hl.dsp.workspace.toggle_special({ name = "magic" })',
+                    "mouse_drag": "hl.dsp.window.drag()",
+                    "mouse_resize": "hl.dsp.window.resize()",
                     "reload": 'hl.dsp.exec_cmd("hyprctl reload")',
                     "exit": 'hl.dsp.exec_cmd("hyprctl dispatch exit")',
                 }[act]
                 opts = []
+                if act in ("mouse_drag", "mouse_resize") or b["key"].lower().startswith("mouse:"):
+                    opts.append("mouse = true")
                 if b["repeat"]:
                     opts.append("repeating = true")
                 if b["locked"]:
@@ -1642,7 +1697,8 @@ def render_binds(comp, binds, ours):
             return "\n" + "\n".join(lines) + "\n"
         lines = []
         for b in binds:
-            kw = "bind" + ("e" if b["repeat"] else "") + ("l" if b["locked"] else "")
+            is_mouse = b["action"] in ("mouse_drag", "mouse_resize") or b["key"].lower().startswith("mouse:")
+            kw = "bindm" if is_mouse else ("bind" + ("e" if b["repeat"] else "") + ("l" if b["locked"] else ""))
             mods = " ".join(b["mods"])
             act, arg = b["action"], b["arg"]
             rhs = {
@@ -1659,8 +1715,17 @@ def render_binds(comp, binds, ours):
                 "move_right": "movewindow, r",
                 "move_up": "movewindow, u",
                 "move_down": "movewindow, d",
+                "resize_left": "resizeactive, -50 0",
+                "resize_right": "resizeactive, 50 0",
+                "resize_up": "resizeactive, 0 -50",
+                "resize_down": "resizeactive, 0 50",
                 "ws_switch": "workspace, " + arg,
                 "ws_move": "movetoworkspace, " + arg,
+                "ws_next": "workspace, e+1",
+                "ws_prev": "workspace, e-1",
+                "special_ws": "togglespecialworkspace, magic",
+                "mouse_drag": "movewindow",
+                "mouse_resize": "resizewindow",
                 "reload": "exec, hyprctl reload",
                 "exit": "exit,",
             }[act]
@@ -1720,8 +1785,14 @@ def render_binds(comp, binds, ours):
                 "move_right": "move right",
                 "move_up": "move up",
                 "move_down": "move down",
+                "resize_left": "resize shrink width 50px",
+                "resize_right": "resize grow width 50px",
+                "resize_up": "resize shrink height 50px",
+                "resize_down": "resize grow height 50px",
                 "ws_switch": "workspace number " + arg,
                 "ws_move": "move container to workspace number " + arg,
+                "ws_next": "workspace next",
+                "ws_prev": "workspace prev",
                 "reload": "reload",
                 "exit": "exit",
             }[act]
