@@ -1158,10 +1158,13 @@ def clean_binds(comp, raw):
             r_key = str(rep.get("key") or "").strip()
             if isinstance(r_mods_in, list) and re.fullmatch(r"[A-Za-z0-9_:\-]{1,40}", r_key):
                 r_mods = [m for m in BIND_MODS if m in r_mods_in]
-                if r_mods != mods or r_key.lower() != key.lower():
+                same_combo = (r_mods == mods and r_key.lower() == key.lower())
+                if not same_combo:
                     if comp not in ("hyprland", "sway"):
                         raise ValueError("%s cannot unbind the old shortcut automatically; remove it from your config first" % comp)
-                    entry["replaces"] = {"mods": r_mods, "key": r_key}
+                    entry["replaces"] = {"mods": r_mods, "key": r_key, "locked": bool(rep.get("locked", False))}
+                elif comp == "sway":
+                    entry["replaces"] = {"mods": r_mods, "key": r_key, "locked": bool(rep.get("locked", False))}
         cleaned.append(entry)
     return cleaned
 
@@ -1719,6 +1722,209 @@ def _infer_editable_bind(comp, mods, key, action, detail, repeat=False, locked=F
     return {}
 
 
+def _iter_sway_binds(main, ours):
+    """Yield (flags_list, combo, rhs, in_mode) for bindsym lines in user's Sway config."""
+    text = _sway_expand_vars(gather(main, r"\s*include\s+(.+)", ours))
+    depth = 0
+    for raw_line in text.splitlines():
+        quote = None
+        clean_chars = []
+        i = 0
+        while i < len(raw_line):
+            ch = raw_line[i]
+            if quote:
+                clean_chars.append(ch)
+                if ch == "\\" and i + 1 < len(raw_line):
+                    clean_chars.append(raw_line[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                clean_chars.append(ch)
+                i += 1
+                continue
+            if ch == "#":
+                break
+            clean_chars.append(ch)
+            i += 1
+        line = "".join(clean_chars).strip()
+        if not line:
+            continue
+        opens = closes = 0
+        q2 = None
+        j = 0
+        while j < len(line):
+            c = line[j]
+            if q2:
+                if c == "\\" and j + 1 < len(line):
+                    j += 2
+                    continue
+                if c == q2:
+                    q2 = None
+                j += 1
+                continue
+            if c in ('"', "'"):
+                q2 = c
+            elif c == "{":
+                opens += 1
+            elif c == "}":
+                closes += 1
+            j += 1
+        leading_close = 1 if line.startswith("}") else 0
+        eff_depth = max(0, depth - leading_close)
+        m = re.match(r"^bindsym\s+((?:--\S+\s+)*)(\S+)\s+(.+?)\s*$", line)
+        if m:
+            flags_list = m.group(1).split()
+            yield flags_list, m.group(2), m.group(3), (eff_depth > 0)
+        depth = max(0, depth + opens - closes)
+
+
+def _parse_niri_binds(kb_blk):
+    """Quote-aware parser for Niri `binds { ... }` entries. Yields (combo, attrs_hdr, body, complete)."""
+    i, n = 0, len(kb_blk)
+    while i < n:
+        while i < n and kb_blk[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if kb_blk[i:i + 2] == "//":
+            nl = kb_blk.find("\n", i)
+            i = n if nl < 0 else nl + 1
+            continue
+        if kb_blk[i:i + 2] == "/*":
+            end_c = kb_blk.find("*/", i + 2)
+            i = n if end_c < 0 else end_c + 2
+            continue
+        start = i
+        quote = None
+        brace_pos = -1
+        while i < n:
+            ch = kb_blk[i]
+            if quote:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == '"':
+                quote = ch
+                i += 1
+                continue
+            if ch == "{":
+                brace_pos = i
+                i += 1
+                break
+            if ch == "\n":
+                i += 1
+                break
+            i += 1
+        if brace_pos < 0:
+            continue
+        header = kb_blk[start:brace_pos].strip()
+        body_start = i
+        depth = 1
+        quote = None
+        while i < n and depth > 0:
+            ch = kb_blk[i]
+            if quote:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == '"':
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    body = kb_blk[body_start:i].strip()
+                    i += 1
+                    break
+            i += 1
+        else:
+            continue
+        if not header or header.startswith("/-"):
+            continue
+        hm = re.match(r"^([A-Za-z0-9_+]+)(.*)$", header)
+        if not hm:
+            continue
+        combo, attrs_hdr = hm.group(1), hm.group(2)
+        semi_count = 0
+        last_semi = -1
+        quote = None
+        k = 0
+        while k < len(body):
+            ch = body[k]
+            if quote:
+                if ch == "\\" and k + 1 < len(body):
+                    k += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                k += 1
+                continue
+            if ch == '"':
+                quote = ch
+            elif ch == ";":
+                semi_count += 1
+                last_semi = k
+            k += 1
+        if quote is not None:
+            yield combo, attrs_hdr, body, False
+            continue
+        if semi_count == 1 and body[last_semi + 1:].strip() == "":
+            body = body[:last_semi].strip()
+            complete = True
+        elif semi_count == 0:
+            complete = True
+        else:
+            complete = False
+        yield combo, attrs_hdr, body, complete
+
+
+def _parse_niri_quoted_args(rest):
+    """Parse strictly quoted KDL string arguments; returns list of strings or None if extra tokens exist."""
+    args = []
+    i, n = 0, len(rest)
+    while i < n:
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if rest[i] != '"':
+            return None
+        i += 1
+        buf = []
+        closed = False
+        while i < n:
+            ch = rest[i]
+            if ch == "\\" and i + 1 < n:
+                nxt = rest[i + 1]
+                buf.append({'"': '"', "\\": "\\", "n": "\n", "t": "\t"}.get(nxt, nxt))
+                i += 2
+                continue
+            if ch == '"':
+                closed = True
+                i += 1
+                break
+            buf.append(ch)
+            i += 1
+        if not closed:
+            return None
+        args.append("".join(buf))
+    return args if args else None
+
+
 def existing_binds(comp, main, ours):
     out = []
     if comp == "hyprland":
@@ -1740,6 +1946,7 @@ def existing_binds(comp, main, ours):
                     key = str(b.get("key") or "")
                     if not key:
                         continue
+                    submap = str(b.get("submap") or "").strip()
                     disp = str(b.get("dispatcher") or "")
                     arg = str(b.get("arg") or "")
                     desc = str(b.get("description") or "").strip()
@@ -1753,53 +1960,61 @@ def existing_binds(comp, main, ours):
                         "action": disp,
                         "detail": desc or arg,
                     }
-                    item.update(_infer_editable_bind(
-                        comp, mods, key, disp, arg,
-                        repeat=bool(b.get("repeat")),
-                        locked=bool(b.get("locked")),
-                    ))
+                    # Never offer editing for submap binds (editing writes a global bind)
+                    if not submap:
+                        item.update(_infer_editable_bind(
+                            comp, mods, key, disp, arg,
+                            repeat=bool(b.get("repeat")),
+                            locked=bool(b.get("locked")),
+                        ))
                     out.append(item)
                 return out[:120]
         except Exception:
             pass
     elif comp == "sway":
-        text = _sway_expand_vars(gather(main, r"\s*include\s+(.+)", ours))
-        for m in re.finditer(r"(?m)^\s*bindsym\s+((?:--\S+\s+)*)(\S+)\s+(.+?)\s*$", text):
-            flags, combo, rhs = m.group(1), m.group(2), m.group(3)
+        for flags_list, combo, rhs, in_mode in _iter_sway_binds(main, ours):
             act = rhs.split()[0]
             rest = rhs[len(act):].strip()
             mods, key = _split_combo_mods_key(combo)
             item = {"combo": combo, "action": act, "detail": rest}
-            item.update(_infer_editable_bind(comp, mods, key, act, rest, locked="--locked" in flags))
+            only_supported_flags = all(f == "--locked" for f in flags_list)
+            if not in_mode and only_supported_flags:
+                item.update(_infer_editable_bind(comp, mods, key, act, rest, locked="--locked" in flags_list))
             out.append(item)
     elif comp == "mango":
+        # MangoWC refuses duplicate keybinds in `mango -p`, so active binds are read-only
         text = gather(main, r"\s*source(?:-optional)?\s*=\s*(.+)", ours)
         for m in re.finditer(r"(?m)^\s*bind\s*=\s*([^,\n]+),([^,\n]+),([^,\n]+),?(.*)$", text):
             mod_raw, key, act, det = m.group(1).strip(), m.group(2).strip(), m.group(3).strip(), m.group(4).strip()
             combo = key if mod_raw.lower() == "none" else (mod_raw + " + " + key)
-            mods, k = _split_combo_mods_key(combo)
-            item = {"combo": combo, "action": act, "detail": det}
-            item.update(_infer_editable_bind(comp, mods, k, act, det))
-            out.append(item)
+            out.append({"combo": combo, "action": act, "detail": det})
     elif comp == "niri":
         kb_blk = block(niri_text(main, ours), "binds") or ""
-        for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_+]+)([^{]*)\{\s*([^;}\n]+)", kb_blk):
-            combo, attrs_hdr, body = m.group(1), m.group(2), m.group(3).strip().rstrip(";")
+        for combo, attrs_hdr, body, complete in _parse_niri_binds(kb_blk):
             mods, key = _split_combo_mods_key(combo)
             act_tok = body.split()[0] if body else ""
             rest = body[len(act_tok):].strip() if act_tok else ""
             is_repeat = "repeat=false" not in attrs_hdr
             is_locked = "allow-when-locked=true" in attrs_hdr
             det = rest
+            parse_ok = complete
             if act_tok == "spawn":
-                sp_args = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
-                sp_args = [s.replace('\\"', '"').replace("\\\\", "\\") for s in sp_args]
-                det = shlex.join(sp_args) if sp_args else ""
+                sp_args = _parse_niri_quoted_args(rest)
+                if sp_args is not None:
+                    det = shlex.join(sp_args)
+                else:
+                    det = rest
+                    parse_ok = False
             elif act_tok == "spawn-sh":
-                m_sh = re.match(r'^"((?:[^"\\]|\\.)*)"$', rest)
-                det = m_sh.group(1).replace('\\"', '"').replace("\\\\", "\\") if m_sh else ""
+                sh_args = _parse_niri_quoted_args(rest)
+                if sh_args is not None and len(sh_args) == 1:
+                    det = sh_args[0]
+                else:
+                    det = rest
+                    parse_ok = False
             item = {"combo": combo, "action": act_tok, "detail": det}
-            item.update(_infer_editable_bind(comp, mods, key, act_tok, det, repeat=is_repeat, locked=is_locked))
+            if parse_ok:
+                item.update(_infer_editable_bind(comp, mods, key, act_tok, det, repeat=is_repeat, locked=is_locked))
             out.append(item)
     elif comp == "umbriel":
         kb = toml_merged(main, ours).get("keybinds", {})
@@ -1812,7 +2027,8 @@ def existing_binds(comp, main, ours):
                 det = parts[1].strip() if len(parts) > 1 else ""
                 if isinstance(val, dict) and val.get("command") and not det:
                     det = str(val.get("command")).strip()
-                is_repeat = bool(val.get("repeat", False)) if isinstance(val, dict) else False
+                # Umbriel keybinds repeat by default unless explicitly set to false
+                is_repeat = bool(val.get("repeat", True)) if isinstance(val, dict) else True
                 is_locked = bool(val.get("allow_when_locked", False)) if isinstance(val, dict) else False
                 mods, key = _split_combo_mods_key(combo)
                 item = {"combo": str(combo), "action": act_tok, "detail": det}
@@ -1821,7 +2037,7 @@ def existing_binds(comp, main, ours):
     return out[:120]
 
 
-def render_binds(comp, binds, ours):
+def render_binds(comp, binds, ours, main=None):
     if not binds:
         return ""
     if comp == "hyprland":
@@ -1951,7 +2167,33 @@ def render_binds(comp, binds, ours):
 
     if comp == "sway":
         mod_map = {"SUPER": "Mod4", "CTRL": "Control", "ALT": "Mod1", "SHIFT": "Shift"}
+        sway_existing = {}
+        if main is not None:
+            for flist, raw_c, _rhs, in_mode in _iter_sway_binds(main, ours):
+                if in_mode:
+                    continue
+                nc = _norm_bind_combo(raw_c)
+                if nc:
+                    sway_existing.setdefault(nc, []).append((flist, raw_c))
+        emitted_unbinds = set()
         lines = []
+
+        def emit_unbindsym(norm_c, fb_combo=None, fb_locked=False):
+            entries = sway_existing.get(norm_c)
+            if entries:
+                for flist, raw_c in entries:
+                    fstr = (" " + " ".join(flist)) if flist else ""
+                    cmd = "unbindsym%s %s" % (fstr, raw_c)
+                    if cmd not in emitted_unbinds:
+                        emitted_unbinds.add(cmd)
+                        lines.append(cmd)
+            elif fb_combo:
+                fstr = " --locked" if fb_locked else ""
+                cmd = "unbindsym%s %s" % (fstr, fb_combo)
+                if cmd not in emitted_unbinds:
+                    emitted_unbinds.add(cmd)
+                    lines.append(cmd)
+
         for b in binds:
             combo = "+".join([mod_map[m] for m in b["mods"]] + [b["key"]])
             flags = " --locked" if b["locked"] else ""
@@ -1983,8 +2225,10 @@ def render_binds(comp, binds, ours):
             rep = b.get("replaces")
             if isinstance(rep, dict) and rep.get("key"):
                 old_combo = "+".join([mod_map[m] for m in (rep.get("mods") or []) if m in mod_map] + [rep["key"]])
-                if old_combo.lower() != combo.lower():
-                    lines.append("unbindsym %s" % old_combo)
+                emit_unbindsym(_norm_bind_combo(old_combo), fb_combo=old_combo, fb_locked=bool(rep.get("locked", False)))
+            target_norm = _norm_bind_combo(combo)
+            if target_norm in sway_existing:
+                emit_unbindsym(target_norm)
             lines.append("bindsym%s %s %s" % (flags, combo, rhs))
         return "\n".join(lines) + "\n"
 
@@ -2890,7 +3134,7 @@ def render(comp, state, main, ours):
             for k, v in opts.items():
                 rv = val(k, v)
                 lines.append("%s = %s" % (HYPR[k], str(rv).lower() if isinstance(rv, bool) else rv))
-            return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
+            return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours, main)
 
         tree = {}
         for k, v in opts.items():
@@ -2907,7 +3151,7 @@ def render(comp, state, main, ours):
             return json.dumps(x, ensure_ascii=False)
         head = "-- %s\n" % note
         cfg = ("hl.config(%s)\n" % lua(tree, "")) if tree else ""
-        return head + cfg + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
+        return head + cfg + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours, main)
 
     if comp == "mango":
         lines = ["# " + note]
@@ -2919,7 +3163,7 @@ def render(comp, state, main, ours):
             elif isinstance(v, bool):
                 v = int(v)
             lines += ["%s=%s" % (n, v) for n in MANGO[k]]
-        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
+        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours, main)
 
     if comp == "sway":
         lines = ["# " + note]
@@ -2939,7 +3183,7 @@ def render(comp, state, main, ours):
             elif isinstance(v, bool):
                 v = onoff(v)
             lines.append(SWAY[k].format(v))
-        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
+        return "\n".join(lines) + "\n" + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours, main)
 
     if comp == "umbriel":
         tables = {}
@@ -2952,7 +3196,7 @@ def render(comp, state, main, ours):
             elif k == "cursor_inactive_timeout":
                 v = int(v) * 1000
             tables.setdefault(table, []).append("%s = %s" % (leaf, json.dumps(v, ensure_ascii=False)))
-        return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours)
+        return "# %s\n" % note + "".join("\n[%s]\n%s\n" % (t, "\n".join(v)) for t, v in tables.items()) + render_monitors(comp, monitors, main, ours) + render_binds(comp, binds, ours, main)
 
     # --- Niri KDL ---
     state = opts
@@ -3212,7 +3456,7 @@ def render(comp, state, main, ours):
     if monitors:
         out.append(render_monitors(comp, monitors, main, ours).rstrip("\n"))
     if binds:
-        out.append(render_binds(comp, binds, ours).rstrip("\n"))
+        out.append(render_binds(comp, binds, ours, main).rstrip("\n"))
     return "\n".join(out) + "\n"
 
 
@@ -3495,6 +3739,7 @@ def main(argv):
                 "binds": [],
                 "bind_actions": [],
                 "can_unbind": comp in ("hyprland", "sway"),
+                "can_replace_bind": comp != "mango",
                 "existing_binds": [],
                 "monitors": [],
                 "saved_monitors": {},
@@ -3526,6 +3771,7 @@ def main(argv):
             "binds": saved_binds,
             "bind_actions": BIND_ACTIONS[comp],
             "can_unbind": comp in ("hyprland", "sway"),
+            "can_replace_bind": comp != "mango",
             "existing_binds": existing_binds(comp, conf, ours),
             "monitors": detect_monitors(comp),
             "saved_monitors": saved_monitors,

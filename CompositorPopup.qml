@@ -36,6 +36,7 @@ Popup {
     property var savedBinds: []
     property var bindActions: []
     property bool canUnbind: true
+    property bool canReplaceBind: true
     property var existingBinds: []
     property var monitors: []
     property var savedMonitors: ({})
@@ -1044,6 +1045,7 @@ Popup {
                 const nextBindActions = reply.bind_actions || [];
                 if (JSON.stringify(nextBindActions) !== JSON.stringify(bindActions)) bindActions = nextBindActions;
                 if (reply.can_unbind !== undefined) canUnbind = !!reply.can_unbind;
+                if (reply.can_replace_bind !== undefined) canReplaceBind = !!reply.can_replace_bind;
                 existingBinds = reply.existing_binds || [];
                 const nextMonitors = reply.monitors || [];
                 if (JSON.stringify(nextMonitors) !== JSON.stringify(monitors)) monitors = nextMonitors;
@@ -1646,6 +1648,7 @@ Popup {
                             binds: root.effectiveBinds
                             bindActions: root.bindActions
                             canUnbind: root.canUnbind
+                            canReplaceBind: root.canReplaceBind
                             existingBinds: root.existingBinds
                             searchQuery: root.searchQuery
                             pending: Object.prototype.hasOwnProperty.call(root.draft, "__binds")

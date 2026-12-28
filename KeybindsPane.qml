@@ -12,6 +12,7 @@ ListView {
     property var binds: []
     property var bindActions: []
     property bool canUnbind: true
+    property bool canReplaceBind: true
     property var existingBinds: []
     property string searchQuery: ""
     property bool pending: false
@@ -126,7 +127,7 @@ ListView {
         editRepeat = !!b.repeat;
         editLocked = !!b.locked;
         editIndex = idx;
-        editReplaces = b.replaces ? { mods: (b.replaces.mods || []).slice(), key: b.replaces.key || "" } : null;
+        editReplaces = b.replaces ? { mods: (b.replaces.mods || []).slice(), key: b.replaces.key || "", locked: !!b.replaces.locked } : null;
         editExistingCombo = "";
         recording = false;
         formError = "";
@@ -153,7 +154,7 @@ ListView {
         editRepeat = !!item.repeat;
         editLocked = !!item.locked;
         editIndex = -1;
-        editReplaces = { mods: (item.mods || []).slice(), key: item.key || "" };
+        editReplaces = { mods: (item.mods || []).slice(), key: item.key || "", locked: !!item.locked };
         editExistingCombo = item.combo || "";
         recording = false;
         formError = "";
@@ -188,8 +189,9 @@ ListView {
         };
         if (editReplaces && editReplaces.key) {
             const repMods = allMods.filter(x => (editReplaces.mods || []).indexOf(x) >= 0);
-            if (repMods.join("+") !== normMods.join("+") || editReplaces.key.toLowerCase() !== k.toLowerCase()) {
-                entry.replaces = { mods: repMods, key: editReplaces.key };
+            const changedCombo = repMods.join("+") !== normMods.join("+") || editReplaces.key.toLowerCase() !== k.toLowerCase();
+            if (changedCombo || canUnbind) {
+                entry.replaces = { mods: repMods, key: editReplaces.key, locked: !!editReplaces.locked };
             }
         }
         const next = binds.slice();
@@ -515,9 +517,11 @@ ListView {
 
                 PluginText {
                     visible: !pane.comboLocked && pane.conflictsExisting && pane.formError.length === 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
-                    text: pane.tr("bind_replaces_existing")
-                    color: pane.pendingColor
+                    text: pane.tr(pane.canReplaceBind ? "bind_replaces_existing" : "bind_conflict_mango")
+                    color: pane.canReplaceBind ? pane.pendingColor : (pane.theme ? pane.theme.red : "transparent")
                     font.pixelSize: pane.s(11)
                 }
 
