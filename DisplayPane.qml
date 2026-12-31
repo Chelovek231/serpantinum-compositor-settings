@@ -19,6 +19,9 @@ Flickable {
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
     readonly property var theme: plugin ? plugin.theme : null
+    readonly property real elementOpacity: (theme && theme.elementOpacity !== undefined) ? theme.elementOpacity : 1.0
+    readonly property bool liquidGlass: theme ? Boolean(theme.liquidGlass) : false
+    function surf(c) { return liquidGlass ? c : Qt.alpha(c, elementOpacity); }
     readonly property color accent: theme ? theme.mauve : "transparent"
     readonly property color pendingColor: theme ? theme.peach : "transparent"
 
@@ -306,7 +309,16 @@ Flickable {
             width: parent.width
             height: summaryRow.implicitHeight + pane.s(22)
             radius: pane.theme ? pane.theme.borderRadius : pane.s(12)
-            color: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            color: summaryCardGlass.active ? "transparent" : (pane.theme ? Qt.alpha(pane.isPending ? pane.theme.surface1 : pane.theme.surface0, pane.elementOpacity) : "transparent")
+
+            GlassFill {
+                id: summaryCardGlass
+                z: -1
+                anchors.fill: parent
+                radius: parent.radius
+                tintColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "#313244"
+                tintAmount: 0.25
+            }
 
             RowLayout {
                 id: summaryRow
@@ -379,7 +391,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_output")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -423,7 +435,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_aspect")
             description: pane.tr("mon_aspect_desc")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -453,7 +465,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_resolution")
-            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -484,7 +496,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_refresh")
-            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -529,7 +541,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_scale")
-            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -592,7 +604,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_rotation")
-            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -620,7 +632,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_flip")
-            baseColor: pane.theme ? (pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.isPending ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? (pane.isPending ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -656,7 +668,7 @@ Flickable {
             stackBelowWidth: 0
             title: pane.tr("mon_custom_toggle")
             description: pane.tr("mon_custom_desc")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -677,7 +689,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_width")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -710,7 +722,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_height")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"
@@ -743,7 +755,7 @@ Flickable {
             searchable: false
             stackBelowWidth: 0
             title: pane.tr("mon_refresh")
-            baseColor: pane.theme ? pane.theme.surface0 : "transparent"
+            baseColor: pane.theme ? pane.surf(pane.theme.surface0) : "transparent"
             hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
             borderWidth: 0
             borderColor: "transparent"

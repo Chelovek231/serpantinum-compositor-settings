@@ -21,6 +21,9 @@ ListView {
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
     readonly property var theme: plugin ? plugin.theme : null
+    readonly property real elementOpacity: (theme && theme.elementOpacity !== undefined) ? theme.elementOpacity : 1.0
+    readonly property bool liquidGlass: theme ? Boolean(theme.liquidGlass) : false
+    function surf(c) { return liquidGlass ? c : Qt.alpha(c, elementOpacity); }
     readonly property color accent: theme ? theme.mauve : "transparent"
     readonly property color pendingColor: theme ? theme.peach : "transparent"
     property bool hasInputFocus: false
@@ -295,7 +298,16 @@ ListView {
             width: parent.width
             height: editorCol.implicitHeight + pane.s(28)
             radius: pane.theme ? pane.theme.borderRadius : pane.s(12)
-            color: pane.theme ? pane.theme.surface0 : "transparent"
+            color: editorCardGlass.active ? "transparent" : (pane.theme ? Qt.alpha(pane.theme.surface0, pane.elementOpacity) : "transparent")
+
+            GlassFill {
+                id: editorCardGlass
+                z: -1
+                anchors.fill: parent
+                radius: parent.radius
+                tintColor: pane.theme ? pane.theme.surface0 : "#313244"
+                tintAmount: 0.25
+            }
 
             Column {
                 id: editorCol
@@ -577,7 +589,7 @@ ListView {
                 searchable: false
                 stackBelowWidth: 0
                 title: detailText
-                baseColor: pane.theme ? (pane.editIndex === index ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+                baseColor: pane.theme ? pane.surf(pane.editIndex === index ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
                 hoverColor: pane.theme ? pane.theme.surface1 : "transparent"
                 borderWidth: 0
                 borderColor: "transparent"
@@ -660,7 +672,7 @@ ListView {
         title: exCard.info
         titleColor: pane.theme ? (exCard.beingEdited ? pane.theme.text : pane.theme.subtext0) : "transparent"
         titlePixelSize: 12
-        baseColor: pane.theme ? (exCard.beingEdited ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
+        baseColor: pane.theme ? pane.surf(exCard.beingEdited ? pane.theme.surface1 : pane.theme.surface0) : "transparent"
         hoverColor: pane.theme ? (exCard.beingEdited ? pane.theme.surface2 : pane.theme.surface1) : "transparent"
         borderWidth: 0
         borderColor: "transparent"

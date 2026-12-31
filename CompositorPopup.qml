@@ -1302,9 +1302,18 @@ Popup {
                 width: root.s(196)
                 height: parent.height - root.s(28)
                 radius: root.theme ? root.theme.borderRadius : root.s(14)
-                color: root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent"
+                color: sideGlass.active ? "transparent" : (root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent")
                 opacity: root.introSide
                 transform: Translate { x: -root.s(8) * (1 - root.introSide) }
+
+                GlassFill {
+                    id: sideGlass
+                    z: -1
+                    anchors.fill: parent
+                    radius: parent.radius
+                    tintColor: root.theme ? root.theme.surface0 : "#313244"
+                    tintAmount: 0.25
+                }
 
                 PluginText {
                     x: root.s(16)
@@ -1696,7 +1705,16 @@ Popup {
                     width: parent.width
                     height: root.s(48)
                     radius: root.theme ? root.theme.borderRadius : root.s(12)
-                    color: root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent"
+                    color: footerGlass.active ? "transparent" : (root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent")
+
+                    GlassFill {
+                        id: footerGlass
+                        z: -1
+                        anchors.fill: parent
+                        radius: parent.radius
+                        tintColor: root.theme ? root.theme.surface0 : "#313244"
+                        tintAmount: 0.25
+                    }
 
                     PluginText {
                         x: root.s(14)
