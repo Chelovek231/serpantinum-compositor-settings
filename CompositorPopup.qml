@@ -1281,10 +1281,11 @@ Popup {
         transform: Translate { y: root.s(14) * (1 - root.introMain) }
         readonly property Item glassBackdropItem: bgBlur
 
-        PluginCard {
+        Rectangle {
             id: popupCard
             anchors.fill: parent
-            baseColor: root.surf(root.theme ? root.theme.base : "transparent")
+            radius: root.theme ? root.theme.borderRadius : root.s(14)
+            color: root.theme ? Qt.alpha(root.theme.base, root.elementOpacity) : "transparent"
 
             WallpaperBlur {
                 id: bgBlur

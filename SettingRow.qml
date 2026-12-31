@@ -186,7 +186,7 @@ Item {
             plugin: row.plugin
             checked: row.value === true
             opacity: row.known ? 1.0 : 0.55
-            baseColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            baseColor: row.theme ? row.theme.base : "transparent"
             onToggled: val => row.edited(val)
         }
     }
@@ -214,7 +214,7 @@ Item {
             to: (row.spec && row.spec.max !== undefined) ? row.spec.max : 100
             stepSize: (row.spec && row.spec.step) ? row.spec.step : 1
             defaultValue: from
-            backgroundColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            backgroundColor: row.theme ? row.theme.base : "transparent"
             valueFormatter: v => row.formatSlider(v)
             Binding on value {
                 when: !sl.isDragging && isNaN(sl.lastMovedVal)

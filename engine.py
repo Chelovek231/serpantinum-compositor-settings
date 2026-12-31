@@ -2778,9 +2778,80 @@ def gather(path, pattern, skip, seen=None):
     return "\n".join(out)
 
 
+def _strip_kdl_comments(text):
+    """Remove KDL // line comments and /* ... */ block comments outside quoted and raw strings."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        # KDL raw string: r"...", r#"..."#, #"..."#
+        if ch == "#" or (
+            ch == "r"
+            and i + 1 < n
+            and text[i + 1] in ('"', "#")
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_-"))
+        ):
+            j = i + 1 if ch == "r" else i
+            hashes = 0
+            while j < n and text[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                delim = '"' + ("#" * hashes)
+                end_raw = text.find(delim, j + 1)
+                end_idx = n if end_raw < 0 else end_raw + len(delim)
+                out.append(text[i:end_idx])
+                i = end_idx
+                continue
+        # Regular KDL quoted string: "..."
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        # Line comment: // ...
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl < 0:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+        # Block comment: /* ... */ (nested in KDL)
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if text[j:j + 2] == "/*":
+                    depth += 1
+                    j += 2
+                elif text[j:j + 2] == "*/":
+                    depth -= 1
+                    j += 2
+                else:
+                    if text[j] == "\n":
+                        out.append("\n")
+                    j += 1
+            out.append(" ")
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def niri_text(main, ours):
     text = gather(main, r'\s*include\s+(?:optional=true\s+)?("[^"]+")', ours)
-    return "\n".join(l for l in text.splitlines() if not l.strip().startswith(("//", "/-")))
+    stripped = _strip_kdl_comments(text)
+    return "\n".join(l for l in stripped.splitlines() if not l.strip().startswith("/-"))
 
 
 def block(text, name):
