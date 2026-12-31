@@ -19,6 +19,9 @@ Item {
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
     readonly property var theme: plugin ? plugin.theme : null
+    readonly property real elementOpacity: (theme && theme.elementOpacity !== undefined) ? theme.elementOpacity : 1.0
+    readonly property bool liquidGlass: theme ? Boolean(theme.liquidGlass) : false
+    function surf(c) { return liquidGlass ? c : Qt.alpha(c, elementOpacity); }
     readonly property bool isHeader: spec && spec.type === "header"
     readonly property bool known: value !== undefined && value !== null
     readonly property color accent: theme ? theme.mauve : "transparent"
@@ -90,8 +93,8 @@ Item {
             searchable: false
             stackBelowWidth: 0
             title: row.spec ? row.tr(row.spec.key) : ""
-            baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
-            hoverColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            baseColor: row.theme ? row.surf(row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
+            hoverColor: row.theme ? row.surf(row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: row.s(10)
@@ -121,8 +124,8 @@ Item {
             searchable: false
             stackBelowWidth: 0
             title: row.spec ? row.tr(row.spec.key) : ""
-            baseColor: row.theme ? (row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
-            hoverColor: row.theme ? (row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
+            baseColor: row.theme ? row.surf(row.pending ? row.theme.surface1 : row.theme.surface0) : "transparent"
+            hoverColor: row.theme ? row.surf(row.pending ? row.theme.surface2 : row.theme.surface1) : "transparent"
             borderWidth: 0
             borderColor: "transparent"
             verticalPadding: row.s(10)

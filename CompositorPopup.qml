@@ -11,6 +11,9 @@ Popup {
     function s(v) { return plugin ? plugin.s(v) : v; }
     function tr(k) { return plugin ? plugin.t(k, k) : k; }
     readonly property var theme: plugin ? plugin.theme : null
+    readonly property real elementOpacity: (theme && theme.elementOpacity !== undefined) ? theme.elementOpacity : 1.0
+    readonly property bool liquidGlass: theme ? Boolean(theme.liquidGlass) : false
+    function surf(c) { return liquidGlass ? c : Qt.alpha(c, elementOpacity); }
     readonly property bool hasCompositorPerm: plugin ? plugin.permissions.has("compositor") : false
     readonly property bool hasExecPerm: plugin ? plugin.permissions.has("exec") : false
     readonly property string compositor: (plugin && plugin.compositor) ? plugin.compositor.name : "unknown"
@@ -1276,10 +1279,20 @@ Popup {
         scale: 0.965 + (0.035 * root.introMain)
         transformOrigin: Item.Center
         transform: Translate { y: root.s(14) * (1 - root.introMain) }
+        readonly property Item glassBackdropItem: bgBlur
 
         PluginCard {
+            id: popupCard
             anchors.fill: parent
-            baseColor: root.theme ? root.theme.base : "transparent"
+            baseColor: root.surf(root.theme ? root.theme.base : "transparent")
+
+            WallpaperBlur {
+                id: bgBlur
+                z: -2
+                anchors.fill: parent
+                radius: popupCard.radius
+                surfaceEnabled: root.shown
+            }
 
             // ---- Left Sidebar (surface0 on base) ----
             Rectangle {
@@ -1289,7 +1302,7 @@ Popup {
                 width: root.s(196)
                 height: parent.height - root.s(28)
                 radius: root.theme ? root.theme.borderRadius : root.s(14)
-                color: root.theme ? root.theme.surface0 : "transparent"
+                color: root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent"
                 opacity: root.introSide
                 transform: Translate { x: -root.s(8) * (1 - root.introSide) }
 
@@ -1504,7 +1517,7 @@ Popup {
                     leadingIcon: "󰍉"
                     showClearButton: true
                     placeholderText: root.tr("search_placeholder")
-                    baseColor: root.theme ? root.theme.surface0 : "transparent"
+                    baseColor: root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent"
                     borderColor: "transparent"
                     onTextEdited: t => root.searchQuery = t
                     onCleared: root.searchQuery = ""
@@ -1683,7 +1696,7 @@ Popup {
                     width: parent.width
                     height: root.s(48)
                     radius: root.theme ? root.theme.borderRadius : root.s(12)
-                    color: root.theme ? root.theme.surface0 : "transparent"
+                    color: root.theme ? Qt.alpha(root.theme.surface0, root.elementOpacity) : "transparent"
 
                     PluginText {
                         x: root.s(14)
